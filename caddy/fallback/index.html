@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SkyDrive — ваше облачное хранилище</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --fg: #0f172a;
+      --muted: #475569;
+      --card: #ffffff;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 4rem;
+    }
+    .logo {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+      text-decoration: none;
+    }
+    .logo span { color: var(--accent); }
+    .nav-links a {
+      margin-left: 1.5rem;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.95rem;
+    }
+    .nav-links a:hover { color: var(--fg); }
+    .hero {
+      padding: 5rem 0 4rem;
+      text-align: center;
+      background: linear-gradient(180deg, var(--card) 0%, var(--bg) 100%);
+    }
+    .hero h1 {
+      font-size: clamp(2rem, 5vw, 3.5rem);
+      line-height: 1.1;
+      margin: 0 0 1rem;
+      letter-spacing: -0.03em;
+    }
+    .hero p {
+      font-size: 1.15rem;
+      color: var(--muted);
+      max-width: 600px;
+      margin: 0 auto 2rem;
+    }
+    .actions {
+      display: flex;
+      gap: 0.75rem;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.75rem 1.5rem;
+      border-radius: 0.5rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--card);
+      color: var(--fg);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { background: #f1f5f9; }
+    .features {
+      padding: 4rem 0;
+    }
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.5rem;
+    }
+    .feature-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      padding: 1.75rem;
+    }
+    .feature-icon {
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 0.625rem;
+      background: #eff6ff;
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-size: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .feature-card h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1.1rem;
+    }
+    .feature-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .cta {
+      padding: 4rem 0;
+      text-align: center;
+    }
+    .cta h2 {
+      margin: 0 0 1rem;
+      font-size: 1.75rem;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 2rem 0;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --fg: #f8fafc;
+        --muted: #94a3b8;
+        --card: #1e293b;
+        --border: #334155;
+      }
+      .feature-icon { background: #1e3a8a; }
+      .btn-secondary { background: var(--card); border-color: var(--border); }
+      .btn-secondary:hover { background: #334155; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <nav>
+        <a href="/" class="logo">Sky<span>Drive</span></a>
+        <div class="nav-links">
+          <a href="#features">Возможности</a>
+          <a href="#">Тарифы</a>
+          <a href="#">Помощь</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container">
+      <h1>Храните, синхронизируйте и делитесь файлами</h1>
+      <p>SkyDrive — ваше персональное облачное хранилище. Быстрая загрузка, надежная синхронизация на всех устройствах и простой общий доступ по ссылке.</p>
+      <div class="actions">
+        <a href="#" class="btn btn-primary">Начать бесплатно</a>
+        <a href="#" class="btn btn-secondary">Войти</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="features">
+    <div class="container">
+      <div class="features-grid">
+        <div class="feature-card">
+          <div class="feature-icon">↑</div>
+          <h3>Загрузка файлов</h3>
+          <p>Перетаскивайте документы, фото и видео прямо в браузер. Поддержка файлов до 5 ГБ.</p>
+        </div>
+        <div class="feature-card">
+          <div class="feature-icon">↻</div>
+          <h3>Синхронизация</h3>
+          <p>Автоматическая синхронизация на компьютере, телефоне и планшете. Ваши файлы всегда под рукой.</p>
+        </div>
+        <div class="feature-card">
+          <div class="feature-icon">🔗</div>
+          <h3>Общий доступ по ссылке</h3>
+          <p>Делитесь файлами и папками одной ссылкой. Управляйте правами: только просмотр или редактирование.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="container">
+      <h2>Готовы освободить место на устройствах?</h2>
+      <div class="actions">
+        <a href="#" class="btn btn-primary">Создать аккаунт</a>
+        <a href="#" class="btn btn-secondary">Узнать больше</a>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container">
+      © 2026 SkyDrive. Все права защищены.
+    </div>
+  </footer>
+</body>
+</html>

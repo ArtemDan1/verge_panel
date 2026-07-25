@@ -1,0 +1,47 @@
+import os
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.generators import caddyfile
+from app.models import Client, Settings
+from app.policy import effective_active
+from app.reloader import Reloader
+from app import warp
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _write(path: str, content: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(content)
+
+
+def apply_proxy(db: Session, reloader: Reloader) -> None:
+    """Regenerate the Caddyfile from effectively-active clients and hot-reload
+    Caddy via the Admin API. No-op when content is unchanged."""
+    s = db.query(Settings).first()
+    domain = s.domain if s else ""
+    if not domain:
+        return
+    now = _now()
+    clients = db.query(Client).all()
+    users = [
+        {"username": c.username, "password": c.password}
+        for c in clients
+        if effective_active(c, now)
+    ]
+    text = caddyfile(domain, users, warp_upstream=warp.router_healthy())
+    try:
+        with open(settings.caddyfile_path) as f:
+            existing = f.read()
+    except FileNotFoundError:
+        existing = None
+    if text == existing:
+        return
+    _write(settings.caddyfile_path, text)
+    reloader.reload(text)
