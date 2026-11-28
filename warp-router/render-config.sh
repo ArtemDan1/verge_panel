@@ -47,7 +47,13 @@ jq -n \
       type: "local", tag: "warp-rs",
       format: "source", path: "/etc/sing-box/warp-rules.json"
     } ],
-    rules: [ { rule_set: "warp-rs", outbound: "warp" } ],
+    rules: [
+      # Clients in TUN mode resolve DNS themselves, so CONNECTs often arrive
+      # as bare IPs and a domain_suffix rule has nothing to match. Sniff the
+      # real hostname from the TLS SNI / HTTP Host first.
+      { action: "sniff" },
+      { rule_set: "warp-rs", outbound: "warp" }
+    ],
     final: "direct"
   }
 }' > "$TMP"
