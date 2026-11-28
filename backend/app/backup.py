@@ -14,7 +14,7 @@ from app.deps import get_current_admin, get_reloader
 from app.reloader import Reloader
 from app.runtime import restore_lock
 from app.bootstrap import sync_admin
-from app.services import apply_proxy
+from app.services import apply_proxy, sync_warp_domains
 
 
 def libpq_url(database_url: str) -> str:
@@ -95,5 +95,6 @@ def import_db(
         restore_lock.clear()
     # The dump carries the old server's admins; env stays authoritative.
     sync_admin(db)
+    sync_warp_domains(db)
     apply_proxy(db, reloader)
     return {"status": "restored"}

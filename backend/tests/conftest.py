@@ -12,9 +12,13 @@ from app.security import hash_password
 
 
 @pytest.fixture(autouse=True)
-def env_domain(monkeypatch):
+def env_domain(monkeypatch, tmp_path):
     # The domain comes only from env (AppSettings), never from the DB.
     monkeypatch.setattr("app.config.settings.domain", "vpn.example.com")
+    # Never touch the real /warp volume from tests.
+    monkeypatch.setattr(
+        "app.config.settings.warp_domains_file", str(tmp_path / "warp" / "warp-domains.txt")
+    )
 
 
 @pytest.fixture

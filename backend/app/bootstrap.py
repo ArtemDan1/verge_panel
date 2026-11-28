@@ -4,7 +4,7 @@ from app.config import settings
 from app.models import Admin
 from app.security import hash_password, verify_password
 from app.reloader import Reloader
-from app.services import apply_proxy
+from app.services import apply_proxy, sync_warp_domains
 
 
 def sync_admin(db: Session) -> None:
@@ -30,6 +30,10 @@ def sync_admin(db: Session) -> None:
 
 def run(db: Session, reloader: Reloader) -> None:
     sync_admin(db)
+    try:
+        sync_warp_domains(db)
+    except OSError:
+        pass
     # Generate the Caddyfile on startup. On the very first boot the caddy
     # container may not be reachable yet for the reload; that is acceptable
     # (it starts after fastapi is healthy and reads the file then).

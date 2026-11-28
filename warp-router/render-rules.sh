@@ -15,4 +15,4 @@ jq -n --argjson sfx "$suffixes" --arg canary "$CANARY" '
 {
   version: 2,
   rules: [ { domain_suffix: ($sfx + [$canary] | unique) } ]
-}' > "$OUT"
+}' > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"

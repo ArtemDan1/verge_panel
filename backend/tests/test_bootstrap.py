@@ -57,3 +57,12 @@ def test_bootstrap_idempotent(db_session, monkeypatch):
     bootstrap.run(db_session, reloader=MagicMock())
     assert db_session.query(Admin).count() == 1
 
+
+def test_bootstrap_writes_warp_domains_file(db_session):
+    from app.config import settings
+    from app.models import WarpDomain
+    db_session.add(WarpDomain(suffix="gemini.google.com"))
+    db_session.commit()
+    bootstrap.run(db_session, reloader=MagicMock())
+    with open(settings.warp_domains_file) as f:
+        assert f.read() == "gemini.google.com\n"

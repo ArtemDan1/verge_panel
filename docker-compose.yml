@@ -66,10 +66,12 @@ services:
       - warp_conf:/warp:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 1080 || exit 1"]
-      interval: 10s
+      # "ok" only when a real request left through WARP (see entrypoint.sh)
+      test: ["CMD-SHELL", "grep -qx ok /tmp/warp-status"]
+      interval: 15s
       timeout: 3s
-      retries: 5
+      retries: 3
+      start_period: 60s
 
 volumes:
   pgdata:

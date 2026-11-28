@@ -9,18 +9,23 @@ import { Badge } from '@/components/ui/badge'
 
 const text = ref('')
 const healthy = ref(null)
+const egress = ref(null)
 
 async function load() {
   const { suffixes } = await api.getWarpDomains()
   text.value = suffixes.join('\n')
-  try { healthy.value = (await api.getWarpStatus()).healthy } catch { healthy.value = null }
+  try {
+    const st = await api.getWarpStatus()
+    healthy.value = st.healthy
+    egress.value = st.healthy ? st : null
+  } catch { healthy.value = null }
 }
 async function save() {
   const suffixes = text.value.split('\n').map((s) => s.trim()).filter(Boolean)
   try {
     const res = await api.putWarpDomains(suffixes)
     text.value = res.suffixes.join('\n')
-    toast.success('Сохранено')
+    toast.success('Сохранено — роутер применит список в течение ~5 секунд')
   } catch { toast.error('Ошибка сохранения') }
 }
 onMounted(load)
@@ -33,6 +38,10 @@ onMounted(load)
       {{ healthy ? 'роутер активен' : 'роутер недоступен — трафик напрямую' }}
     </Badge>
   </div>
+  <p v-if="egress" class="mb-4 text-sm text-muted-foreground">
+    Выход WARP: <span class="font-mono">{{ egress.ip }}</span> · {{ egress.loc }}<span v-if="egress.colo"> ({{ egress.colo }})</span>
+    — этот IP и страну видят сайты из списка ниже.
+  </p>
   <Card class="max-w-xl">
     <CardContent class="space-y-3 pt-6">
       <p class="text-sm text-muted-foreground">По одному домену/суффиксу на строку. Эти домены пойдут через Cloudflare WARP.</p>

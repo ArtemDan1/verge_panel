@@ -21,10 +21,17 @@ def test_put_warp_domains_requires_auth(client):
 def test_warp_status_reports_health(client, auth_headers):
     from unittest.mock import patch
 
-    with patch("app.routers.warp.router_healthy", return_value=True):
+    trace = {"ip": "104.28.1.2", "loc": "NL", "colo": "AMS", "warp": "on"}
+    with patch("app.routers.warp.warp_trace", return_value=trace):
         resp = client.get("/api/warp/status", headers=auth_headers)
     assert resp.status_code == 200
-    assert resp.json() == {"healthy": True}
+    assert resp.json() == {"healthy": True, "ip": "104.28.1.2", "loc": "NL", "colo": "AMS"}
+
+
+def test_warp_status_down(client, auth_headers):
+    with patch("app.routers.warp.warp_trace", return_value=None):
+        resp = client.get("/api/warp/status", headers=auth_headers)
+    assert resp.json()["healthy"] is False
 
 
 def test_warp_status_requires_auth(client):

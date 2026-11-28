@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.generators import caddyfile
-from app.models import Client
+from app.models import Client, WarpDomain
 from app.policy import effective_active
 from app.reloader import Reloader
 from app import warp
@@ -45,3 +45,9 @@ def apply_proxy(db: Session, reloader: Reloader) -> None:
     _write(settings.caddyfile_path, text)
     reloader.reload(text)
 
+
+def sync_warp_domains(db: Session) -> None:
+    """Write the DB's WARP list to the file the router watches. Needed on boot
+    and after a restore: otherwise the router keeps a stale (or no) list until
+    someone presses "save" in the panel."""
+    warp.write_domains_file([d.suffix for d in db.query(WarpDomain).all()])

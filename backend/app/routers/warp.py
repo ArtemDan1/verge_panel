@@ -5,7 +5,7 @@ from app.db import get_db
 from app.deps import get_current_admin
 from app.models import WarpDomain
 from app.schemas import WarpDomainsIn, WarpDomainsOut
-from app.warp import router_healthy, write_domains_file
+from app.warp import warp_trace, write_domains_file
 
 router = APIRouter(tags=["warp"], dependencies=[Depends(get_current_admin)])
 
@@ -21,7 +21,16 @@ def get_domains(db: Session = Depends(get_db)):
 
 @router.get("/warp/status")
 def warp_status():
-    return {"healthy": router_healthy()}
+    trace = warp_trace()
+    healthy = bool(trace) and trace.get("warp") in ("on", "plus")
+    return {
+        "healthy": healthy,
+        # Egress as Cloudflare sees it: lets the admin check which IP/country
+        # sites like Gemini will see for WARP-routed domains.
+        "ip": trace.get("ip") if trace else None,
+        "loc": trace.get("loc") if trace else None,
+        "colo": trace.get("colo") if trace else None,
+    }
 
 
 @router.put("/warp/domains", response_model=WarpDomainsOut)

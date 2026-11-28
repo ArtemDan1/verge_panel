@@ -2,13 +2,15 @@
 set -e
 ACCOUNT=/var/lib/wgcf/wgcf-account.toml
 OUT=/etc/sing-box/config.json
+TMP=$OUT.tmp
 
 access_token=$(sed -n "s/^access_token = //p" "$ACCOUNT" | tr -d "\047")
 device_id=$(sed -n "s/^device_id = //p" "$ACCOUNT" | tr -d "\047")
 private_key=$(sed -n "s/^private_key = //p" "$ACCOUNT" | tr -d "\047")
 
-json=$(wget -qO- --header="Authorization: Bearer $access_token" \
+json=$(wget -qO- -T 15 --header="Authorization: Bearer $access_token" \
   "https://api.cloudflareclient.com/v0a2158/reg/$device_id")
+[ -n "$json" ] || { echo "render-config: empty response from WARP API" >&2; exit 1; }
 
 client_id=$(echo "$json" | jq -r '.config.client_id')
 reserved=$(echo "$client_id" | base64 -d | od -An -tu1 | jq -s -R 'split(" ") | map(select(. != "") | tonumber)')
@@ -48,4 +50,7 @@ jq -n \
     rules: [ { rule_set: "warp-rs", outbound: "warp" } ],
     final: "direct"
   }
-}' > "$OUT"
+}' > "$TMP"
+
+# Only replace the live config with one sing-box accepts.
+sing-box check -c "$TMP" && mv "$TMP" "$OUT"

@@ -62,18 +62,74 @@ def test_socks5_connect_failure_raises():
         t.join(2)
 
 
-def test_router_healthy_true(monkeypatch):
-    host, port, t = _fake_socks5_server(b"\x00")
+TRACE = "fl=1\nh=cloudflare.com\nip=104.28.1.2\nts=1\nloc=NL\ncolo=AMS\nwarp=on\n"
+
+
+def _fake_socks5_http(reply_code: bytes, body: str):
+    """SOCKS5 server that, after a successful CONNECT, answers one plain HTTP
+    request with `body` (TLS is stubbed out via _wrap_tls in the tests)."""
+    srv = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    srv.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    host, port = srv.getsockname()
+
+    def serve():
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(262)
+            conn.sendall(b"\x05\x00")
+            conn.recv(512)
+            conn.sendall(b"\x05" + reply_code + b"\x00\x01\x00\x00\x00\x00\x00\x00")
+            if reply_code == b"\x00":
+                conn.recv(4096)
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + body.encode()
+                )
+        srv.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return host, port, t
+
+
+def _point_at(monkeypatch, host, port):
     monkeypatch.setattr(warp.settings, "warp_router_host", host)
     monkeypatch.setattr(warp.settings, "warp_router_port", port)
+    monkeypatch.setattr(warp, "_wrap_tls", lambda sock, host: sock)
+
+
+def test_parse_trace():
+    t = warp.parse_trace(TRACE)
+    assert t["ip"] == "104.28.1.2" and t["loc"] == "NL" and t["warp"] == "on"
+
+
+def test_warp_trace_returns_egress(monkeypatch):
+    host, port, t = _fake_socks5_http(b"\x00", TRACE)
+    _point_at(monkeypatch, host, port)
+    trace = warp.warp_trace(timeout=2.0)
+    t.join(2)
+    assert trace["loc"] == "NL" and trace["ip"] == "104.28.1.2"
+
+
+def test_router_healthy_true_when_warp_on(monkeypatch):
+    host, port, t = _fake_socks5_http(b"\x00", TRACE)
+    _point_at(monkeypatch, host, port)
     assert warp.router_healthy() is True
     t.join(2)
 
 
+def test_router_unhealthy_when_egress_not_warp(monkeypatch):
+    # SOCKS works but traffic leaves directly (warp=off): must NOT count as up.
+    host, port, t = _fake_socks5_http(b"\x00", TRACE.replace("warp=on", "warp=off"))
+    _point_at(monkeypatch, host, port)
+    assert warp.router_healthy() is False
+    t.join(2)
+
+
 def test_router_healthy_false_on_socks_failure(monkeypatch):
-    host, port, t = _fake_socks5_server(b"\x01")
-    monkeypatch.setattr(warp.settings, "warp_router_host", host)
-    monkeypatch.setattr(warp.settings, "warp_router_port", port)
+    host, port, t = _fake_socks5_http(b"\x01", "")
+    _point_at(monkeypatch, host, port)
     assert warp.router_healthy() is False
     t.join(2)
 
