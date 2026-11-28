@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.generators import caddyfile
-from app.models import Client, Settings
+from app.models import Client
 from app.policy import effective_active
 from app.reloader import Reloader
 from app import warp
@@ -24,8 +24,7 @@ def _write(path: str, content: str) -> None:
 def apply_proxy(db: Session, reloader: Reloader) -> None:
     """Regenerate the Caddyfile from effectively-active clients and hot-reload
     Caddy via the Admin API. No-op when content is unchanged."""
-    s = db.query(Settings).first()
-    domain = s.domain if s else ""
+    domain = settings.domain
     if not domain:
         return
     now = _now()
@@ -45,3 +44,4 @@ def apply_proxy(db: Session, reloader: Reloader) -> None:
         return
     _write(settings.caddyfile_path, text)
     reloader.reload(text)
+

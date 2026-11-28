@@ -43,15 +43,6 @@ class Client(Base):
     )
 
 
-class Settings(Base):
-    __tablename__ = "settings"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    domain: Mapped[str] = mapped_column(String, default="")
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
-    )
-
-
 class WarpDomain(Base):
     __tablename__ = "warp_domains"
     id: Mapped[int] = mapped_column(primary_key=True)

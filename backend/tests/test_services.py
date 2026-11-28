@@ -2,12 +2,11 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from app import services
-from app.models import Client, Settings
+from app.models import Client
 
 
 def _db_with(clients):
     db = MagicMock()
-    db.query.return_value.first.return_value = Settings(domain="vpn.example.com")
     db.query.return_value.all.return_value = clients
     return db
 
@@ -56,8 +55,8 @@ def test_apply_proxy_skips_reload_when_unchanged(tmp_path, monkeypatch):
 def test_apply_proxy_skips_when_no_domain(tmp_path, monkeypatch):
     cf = tmp_path / "Caddyfile"
     monkeypatch.setattr(services.settings, "caddyfile_path", str(cf))
+    monkeypatch.setattr(services.settings, "domain", "")
     db = MagicMock()
-    db.query.return_value.first.return_value = Settings(domain="")
     reloader = MagicMock()
 
     services.apply_proxy(db, reloader)

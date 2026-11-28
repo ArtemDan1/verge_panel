@@ -11,6 +11,12 @@ from app import models  # noqa: F401
 from app.security import hash_password
 
 
+@pytest.fixture(autouse=True)
+def env_domain(monkeypatch):
+    # The domain comes only from env (AppSettings), never from the DB.
+    monkeypatch.setattr("app.config.settings.domain", "vpn.example.com")
+
+
 @pytest.fixture
 def db_session():
     engine = create_engine(

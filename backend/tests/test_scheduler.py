@@ -2,11 +2,10 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from app import scheduler
-from app.models import Client, Settings
+from app.models import Client
 
 
 def test_run_maintenance_renews_expired_auto_client(db_session):
-    db_session.add(Settings(domain="vpn.example.com"))
     old_start = datetime.now(timezone.utc) - timedelta(days=40)
     db_session.add(Client(
         label="a", username="alice", password="p", sub_uuid="s",
@@ -23,7 +22,6 @@ def test_run_maintenance_renews_expired_auto_client(db_session):
 
 
 def test_run_maintenance_leaves_non_auto_expired(db_session):
-    db_session.add(Settings(domain="vpn.example.com"))
     old_start = datetime.now(timezone.utc) - timedelta(days=40)
     db_session.add(Client(
         label="b", username="bob", password="p", sub_uuid="s2",

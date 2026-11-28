@@ -6,7 +6,8 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import Client, Settings
+from app.config import settings
+from app.models import Client
 from app.policy import expires_at, remaining_bytes
 from app.generators import subscription as gen_subscription
 from app.generators import subscription_outbounds as gen_outbounds
@@ -39,8 +40,7 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
     if is_browser(ua):
         if c is None:
             return Response(content=render_sub_404(), media_type="text/html", status_code=404)
-        s = db.query(Settings).first()
-        domain = s.domain if s else ""
+        domain = settings.domain
         sub_url = f"https://{domain}/sub/{c.sub_uuid}"
         usage = {
             "used_bytes": c.used_bytes,
@@ -55,8 +55,7 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
 
     if c is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    s = db.query(Settings).first()
-    domain = s.domain if s else ""
+    domain = settings.domain
 
     body, media_type = _negotiate(ua.lower(), domain, c.username, c.password)
 

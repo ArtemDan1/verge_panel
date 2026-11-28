@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -12,6 +13,7 @@ from app.db import engine, get_db
 from app.deps import get_current_admin, get_reloader
 from app.reloader import Reloader
 from app.runtime import restore_lock
+from app.bootstrap import sync_admin
 from app.services import apply_proxy
 
 
@@ -76,8 +78,22 @@ def import_db(
         if result.returncode != 0:
             raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 result.stderr.decode("utf-8", "replace")[:500])
+        # A dump from an older release restores its old schema + alembic
+        # version; bring it up to this release's schema right away.
+        mig = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            timeout=120,
+        )
+        if mig.returncode != 0:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                "migrate after restore failed: "
+                                + mig.stderr.decode("utf-8", "replace")[:500])
     finally:
         os.unlink(tmp.name)
         restore_lock.clear()
+    # The dump carries the old server's admins; env stays authoritative.
+    sync_admin(db)
     apply_proxy(db, reloader)
     return {"status": "restored"}

@@ -73,12 +73,11 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Verge Panel", lifespan=lifespan)
-    from app.routers import auth, clients, settings as settings_router, subscription, warp as warp_router
+    from app.routers import auth, clients, subscription, warp as warp_router
     from app import backup
 
     app.include_router(auth.router, prefix="/api")
     app.include_router(clients.router, prefix="/api")
-    app.include_router(settings_router.router, prefix="/api")
     app.include_router(backup.router, prefix="/api")
     app.include_router(warp_router.router, prefix="/api")
     app.include_router(subscription.router)

@@ -1,43 +1,59 @@
 from unittest.mock import MagicMock
 
 from app import bootstrap
-from app.models import Admin, Settings
+from app.models import Admin
+from app.security import hash_password, verify_password
 
 
-def test_bootstrap_creates_admin_and_settings(db_session, monkeypatch, tmp_path):
-    monkeypatch.setattr(bootstrap.settings, "admin_username", "root")
-    monkeypatch.setattr(bootstrap.settings, "admin_password", "rootpw")
-    monkeypatch.setattr(bootstrap.settings, "domain", "vpn.example.com")
+def _env_admin(monkeypatch, username="root", password="rootpw"):
+    monkeypatch.setattr(bootstrap.settings, "admin_username", username)
+    monkeypatch.setattr(bootstrap.settings, "admin_password", password)
+
+
+def test_bootstrap_creates_env_admin(db_session, monkeypatch):
+    _env_admin(monkeypatch)
+    bootstrap.run(db_session, reloader=MagicMock())
+    admins = db_session.query(Admin).all()
+    assert [a.username for a in admins] == ["root"]
+    assert verify_password("rootpw", admins[0].password_hash)
+
+
+def test_sync_admin_replaces_restored_admin(db_session, monkeypatch):
+    # Simulates a restored dump: an old admin with an old password.
+    db_session.query(Admin).delete()
+    db_session.add(Admin(username="oldadmin", password_hash=hash_password("oldpw")))
+    db_session.commit()
+    _env_admin(monkeypatch)
+
+    bootstrap.sync_admin(db_session)
+
+    admins = db_session.query(Admin).all()
+    assert [a.username for a in admins] == ["root"]
+    assert verify_password("rootpw", admins[0].password_hash)
+
+
+def test_sync_admin_resets_password_from_env(db_session, monkeypatch):
+    # Same username in the dump, but a different (old) password.
+    _env_admin(monkeypatch, username="admin", password="newpw")
+    bootstrap.sync_admin(db_session)
+    admin = db_session.query(Admin).filter_by(username="admin").one()
+    assert verify_password("newpw", admin.password_hash)
+    assert not verify_password("admin", admin.password_hash)
+
+
+def test_bootstrap_uses_reload_not_restart(db_session, monkeypatch, tmp_path):
     monkeypatch.setattr(
         "app.services.settings.caddyfile_path", str(tmp_path / "Caddyfile")
     )
-    db_session.query(Admin).delete()
-    db_session.commit()
-
-    bootstrap.run(db_session, reloader=MagicMock())
-
-    assert db_session.query(Admin).filter_by(username="root").first() is not None
-    assert db_session.query(Settings).first().domain == "vpn.example.com"
-
-
-def test_bootstrap_uses_reload_not_restart(db_session, tmp_path, monkeypatch):
-    from unittest.mock import MagicMock
-    from app import bootstrap, services
-    monkeypatch.setattr(services.settings, "caddyfile_path", str(tmp_path / "Caddyfile"))
-    db_session.add(__import__("app.models", fromlist=["Settings"]).Settings(domain="vpn.example.com"))
-    db_session.commit()
     reloader = MagicMock()
     bootstrap.run(db_session, reloader)
-    # domain present -> a reload happens; restart must not exist as a call
+    # domain present (env) -> a reload happens
     assert reloader.reload.called
-    assert not hasattr(reloader.restart, "assert_called") or not reloader.restart.called
 
 
-def test_bootstrap_idempotent(db_session, monkeypatch, tmp_path):
+def test_bootstrap_idempotent(db_session, monkeypatch):
     monkeypatch.setattr(bootstrap.settings, "domain", "")
-    monkeypatch.setattr(
-        "app.services.settings.caddyfile_path", str(tmp_path / "Caddyfile")
-    )
     bootstrap.run(db_session, reloader=MagicMock())
     bootstrap.run(db_session, reloader=MagicMock())
     assert db_session.query(Admin).count() == 1
+

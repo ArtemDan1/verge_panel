@@ -1,15 +1,9 @@
 import json
 
-from app.models import Client, Settings
-
-
-def _seed_domain(db, domain="vpn.example.com"):
-    db.add(Settings(domain=domain))
-    db.commit()
+from app.models import Client
 
 
 def test_subscription_returns_full_profile_by_default(client, db_session):
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My Phone", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -28,7 +22,6 @@ def test_subscription_returns_full_profile_by_default(client, db_session):
 def test_subscription_outbounds_only_for_hiddify(client, db_session):
     # Hiddify injects its own inbound+route; an embedded inbound breaks it, so
     # it must receive an outbounds-only fragment (matched by UA).
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My Phone", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -41,7 +34,6 @@ def test_subscription_outbounds_only_for_hiddify(client, db_session):
 
 def test_subscription_headers(client, db_session):
     import base64
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My Phone", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -53,7 +45,6 @@ def test_subscription_headers(client, db_session):
 
 
 def test_subscription_filename_sanitized(client, db_session):
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My/Phone v2!", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -64,8 +55,7 @@ def test_subscription_filename_sanitized(client, db_session):
 
 def test_subscription_userinfo_header(client, db_session):
     from datetime import datetime, timezone
-    from app.models import Client, Settings
-    db_session.add(Settings(domain="vpn.example.com"))
+    from app.models import Client
     db_session.add(Client(
         label="a", username="alice", password="pw1", sub_uuid="subid", enabled=True,
         traffic_limit_bytes=1000, used_bytes=250,
@@ -82,12 +72,10 @@ def test_subscription_userinfo_header(client, db_session):
 
 
 def test_subscription_unknown_uuid_404(client, db_session):
-    _seed_domain(db_session)
     assert client.get("/sub/nope").status_code == 404
 
 
 def test_subscription_disabled_404(client, db_session):
-    _seed_domain(db_session)
     db_session.add(
         Client(label="a", username="alice", password="pw1", sub_uuid="abc", enabled=False)
     )
@@ -99,7 +87,6 @@ _BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15"
 
 
 def test_subscription_browser_gets_html_page(client, db_session):
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My Phone", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -115,7 +102,6 @@ def test_subscription_browser_gets_html_page(client, db_session):
 
 def test_subscription_client_still_gets_json(client, db_session):
     # Regression: non-browser UA must keep returning the JSON profile.
-    _seed_domain(db_session)
     db_session.add(
         Client(label="My Phone", username="alice", password="pw1", sub_uuid="abc", enabled=True)
     )
@@ -126,7 +112,6 @@ def test_subscription_client_still_gets_json(client, db_session):
 
 
 def test_subscription_browser_404_is_html(client, db_session):
-    _seed_domain(db_session)
     r = client.get("/sub/nope", headers={"user-agent": _BROWSER_UA})
     assert r.status_code == 404
     assert r.headers["content-type"].startswith("text/html")
@@ -135,9 +120,8 @@ def test_subscription_browser_404_is_html(client, db_session):
 
 def test_browser_sub_page_includes_usage(client, db_session):
     from datetime import datetime, timezone
-    from app.models import Client, Settings
+    from app.models import Client
 
-    db_session.add(Settings(domain="vpn.example.com"))
     db_session.add(
         Client(
             label="vip",

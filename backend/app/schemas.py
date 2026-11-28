@@ -86,14 +86,6 @@ class ClientBulkDelete(BaseModel):
     ids: list[int]
 
 
-class SettingsIn(BaseModel):
-    domain: str
-
-
-class SettingsOut(BaseModel):
-    domain: str
-
-
 class WarpDomainsIn(BaseModel):
     suffixes: list[str]
 
