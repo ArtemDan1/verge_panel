@@ -11,6 +11,12 @@ services:
       interval: 5s
       retries: 10
 
+  caddy-acme-init:
+    image: alpine:3
+    command: ["mkdir", "-p", "/data/caddy/acme"]
+    volumes:
+      - caddy_data:/data
+
   fastapi:
     build: ./backend
     environment:
@@ -19,6 +25,7 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       DOMAIN: ${DOMAIN}
+      PANEL_PATH: ${PANEL_PATH:-}
       CADDYFILE_PATH: /data/caddy/Caddyfile
       CADDY_ADMIN_URL: http://caddy:2019
       TRAFFIC_LOG_PATH: /var/log/caddy/traffic.log
@@ -28,7 +35,14 @@ services:
       - caddy_conf:/data/caddy
       - caddy_logs:/var/log/caddy
       - warp_conf:/warp
+      - type: volume
+        source: caddy_data
+        target: /caddy-acme
+        read_only: true
+        volume:
+          subpath: caddy/acme
     depends_on:
+      caddy-acme-init: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
     restart: unless-stopped
     healthcheck:

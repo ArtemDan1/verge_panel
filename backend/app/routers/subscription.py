@@ -1,17 +1,17 @@
 import base64
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.config import settings
-from app.models import Client
+from app.models import Client, Relay
 from app.policy import expires_at, remaining_bytes
 from app.generators import subscription as gen_subscription
 from app.generators import subscription_outbounds as gen_outbounds
-from app.subpage import is_browser, detect_platform, render_sub_page, render_sub_404
+from app.subpage import is_browser, detect_platform, render_sub_page
 
 router = APIRouter(tags=["subscription"])
 
@@ -20,7 +20,7 @@ def _safe_filename(name: str) -> str:
     return cleaned or "profile"
 
 
-def _negotiate(ua: str, domain: str, username: str, password: str) -> tuple[str, str]:
+def _negotiate(ua: str, server: str, username: str, password: str) -> tuple[str, str]:
     """Pick the subscription body + media type for the requesting client.
 
     - Hiddify injects its own tun inbound + route, so an embedded inbound
@@ -28,8 +28,20 @@ def _negotiate(ua: str, domain: str, username: str, password: str) -> tuple[str,
     - Everything else (sing-box CLI/app, Karing, curl) gets the full profile.
     """
     if "hiddify" in ua:
-        return gen_outbounds(domain, username, password), "application/json"
-    return gen_subscription(domain, username, password), "application/json"
+        return gen_outbounds(server, username, password), "application/json"
+    return gen_subscription(server, username, password), "application/json"
+
+
+def _entry_relay(db: Session) -> Relay | None:
+    """The relay clients should enter through: enabled, already served by Caddy
+    (DNS seen → in the Caddyfile → cert) and passing the health check. The
+    profile stays a single node; the relay only changes where clients connect."""
+    return (
+        db.query(Relay)
+        .filter(Relay.enabled.is_(True), Relay.dns_ready_at.is_not(None), Relay.status == "ok")
+        .order_by(Relay.name)
+        .first()
+    )
 
 
 @router.get("/sub/{sub_uuid}")
@@ -37,10 +49,13 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
     ua = request.headers.get("user-agent", "")
     c = db.query(Client).filter_by(sub_uuid=sub_uuid, enabled=True).first()
 
+    if c is None:
+        return Response(status_code=404)
+
+    relay = _entry_relay(db)
+    domain = settings.domain
     if is_browser(ua):
-        if c is None:
-            return Response(content=render_sub_404(), media_type="text/html", status_code=404)
-        domain = settings.domain
+        alt_sub_url = f"https://{relay.domain}/sub/{c.sub_uuid}" if relay else None
         sub_url = f"https://{domain}/sub/{c.sub_uuid}"
         usage = {
             "used_bytes": c.used_bytes,
@@ -49,15 +64,13 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
             "expires_at": expires_at(c).isoformat(),
         }
         html = render_sub_page(
-            label=c.label, sub_url=sub_url, platform=detect_platform(ua), usage=usage
+            label=c.label, sub_url=sub_url, platform=detect_platform(ua), usage=usage,
+            alt_sub_url=alt_sub_url,
         )
         return Response(content=html, media_type="text/html")
 
-    if c is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    domain = settings.domain
-
-    body, media_type = _negotiate(ua.lower(), domain, c.username, c.password)
+    server = relay.domain if relay else domain
+    body, media_type = _negotiate(ua.lower(), server, c.username, c.password)
 
     title = base64.b64encode(c.label.encode()).decode()
     total = c.traffic_limit_bytes or 0

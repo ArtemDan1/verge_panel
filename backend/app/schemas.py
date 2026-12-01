@@ -1,6 +1,7 @@
+import re
 from datetime import datetime
 
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, ConfigDict, computed_field, field_validator
 
 
 class LoginIn(BaseModel):
@@ -92,3 +93,73 @@ class WarpDomainsIn(BaseModel):
 
 class WarpDomainsOut(BaseModel):
     suffixes: list[str]
+
+
+def _relay_name(value: str) -> str:
+    name = value.strip()
+    if not 1 <= len(name) <= 32:
+        raise ValueError("Relay name must be 1–32 characters")
+    return name
+
+
+class RelayCreate(BaseModel):
+    name: str
+    domain: str
+
+    _validate_name = field_validator("name")(_relay_name)
+
+    @field_validator("domain")
+    @classmethod
+    def validate_domain(cls, value: str) -> str:
+        from app.config import settings
+
+        domain = value.strip().lower()
+        labels = domain.split(".")
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if (len(domain) > 253 or len(labels) < 2 or labels[-1].isdigit()
+                or not all(re.fullmatch(label, part) for part in labels)
+                or domain == settings.domain.lower().rstrip(".")):
+            raise ValueError("Expected a relay FQDN different from the main domain")
+        return domain
+
+
+class RelayUpdate(BaseModel):
+    name: str | None = None
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        return _relay_name(value) if value is not None else None
+
+
+class RelayOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    domain: str
+    enabled: bool
+    install_token_expires_at: datetime | None
+    installed_at: datetime | None
+    dns_ready_at: datetime | None
+    status: str
+    resolved_ips: str
+    latency_ms: int | None
+    last_check_at: datetime | None
+    last_error: str | None
+    caa_status: str | None
+    created_at: datetime
+    has_pending_install: bool
+
+
+class RelayInstallCommand(BaseModel):
+    install_command: str
+
+
+class RelayCreated(RelayOut, RelayInstallCommand):
+    pass
+
+
+class PanelMeta(BaseModel):
+    panel_path_set: bool

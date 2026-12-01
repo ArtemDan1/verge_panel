@@ -49,8 +49,8 @@ def test_render_sub_page_contains_context_and_assets():
         usage={},
     )
     assert "<!doctype html>" in html.lower()
-    assert '/admin/assets/sub.js' in html
-    assert '/admin/assets/sub.css' in html
+    assert '/s/assets/sub.js' in html
+    assert '/s/assets/sub.css' in html
     assert 'window.__SUB__' in html
     assert "My Phone" in html
     assert "https://vpn.example.com/sub/abc" in html
@@ -79,24 +79,10 @@ def test_render_sub_page_embeds_usage():
     assert "2026-02-01" in html
 
 
-def test_render_sub_404_is_html():
-    from app.subpage import render_sub_404
-    html = render_sub_404()
-    assert "<!doctype html>" in html.lower()
-    assert "не найдена" in html.lower()
-
-
 def test_sub_page_has_verge_branding():
     from app.subpage import render_sub_page
 
     html = render_sub_page("Phone", "https://vpn.example.com/sub/abc", "desktop", None)
     assert "<title>Подписка · Verge Panel</title>" in html
-    assert '<link rel="icon" href="/admin/branding/verge-app-icon-dark.svg">' in html
-    assert '<link rel="apple-touch-icon" href="/admin/branding/verge-app-icon-1024.png">' in html
-
-
-def test_sub_404_has_favicon():
-    from app.subpage import render_sub_404
-
-    html = render_sub_404()
-    assert '<link rel="icon" href="/admin/branding/verge-app-icon-dark.svg">' in html
+    assert '<link rel="icon" href="/s/branding/verge-app-icon-dark.svg">' in html
+    assert '<link rel="apple-touch-icon" href="/s/branding/verge-app-icon-1024.png">' in html

@@ -81,7 +81,7 @@ def import_db(
         # A dump from an older release restores its old schema + alembic
         # version; bring it up to this release's schema right away.
         mig = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "-x", "restore_backup=true", "upgrade", "head"],
             cwd=Path(__file__).resolve().parent.parent,
             capture_output=True,
             timeout=120,

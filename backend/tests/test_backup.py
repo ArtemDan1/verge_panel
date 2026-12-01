@@ -80,3 +80,33 @@ def test_export_streams_pg_dump(client, auth_headers):
     assert Popen.call_args[0][0][0] == "pg_dump"
     assert "attachment" in resp.headers["content-disposition"]
     assert resp.content == b"DUMPBYTES"
+
+
+def test_old_backup_recreates_relays_instead_of_retaining_stale_rows(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+
+    backend = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(backend)
+    url = f"sqlite:///{tmp_path / 'old-backup.db'}"
+    monkeypatch.setattr("app.config.settings.database_url", url)
+    config = Config(str(backend / "alembic.ini"))
+    command.upgrade(config, "head")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO relays (name, domain, enabled, ping_secret, status, resolved_ips, created_at)
+            VALUES ('stale', 'stale.example.net', true, 'secret', 'ok', '', CURRENT_TIMESTAMP)
+        """))
+    # pg_restore cleans only tables it finds in the dump. A pre-relay dump
+    # restores the old revision while the destination relay table remains.
+    command.stamp(config, "e5b2c8d4a1f7")
+    config.cmd_opts = Namespace(x=["restore_backup=true"])
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM relays")) == 0
+    engine.dispose()

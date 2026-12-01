@@ -1,14 +1,20 @@
 import os
+import tempfile
+from threading import Lock
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.config import instance_id, settings
 from app.generators import caddyfile
-from app.models import Client, WarpDomain
+from app.models import Client, Relay, WarpDomain
 from app.policy import effective_active
 from app.reloader import Reloader
 from app import warp
+
+
+_proxy_lock = Lock()
+_pending_reload: set[str] = set()
 
 
 def _now() -> datetime:
@@ -16,14 +22,27 @@ def _now() -> datetime:
 
 
 def _write(path: str, content: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(content)
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
+        temporary = file.name
+        try:
+            file.write(content)
+            file.close()
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 def apply_proxy(db: Session, reloader: Reloader) -> None:
     """Regenerate the Caddyfile from effectively-active clients and hot-reload
     Caddy via the Admin API. No-op when content is unchanged."""
+    with _proxy_lock:
+        _apply_proxy(db, reloader)
+
+
+def _apply_proxy(db: Session, reloader: Reloader) -> None:
     domain = settings.domain
     if not domain:
         return
@@ -34,16 +53,27 @@ def apply_proxy(db: Session, reloader: Reloader) -> None:
         for c in clients
         if effective_active(c, now)
     ]
-    text = caddyfile(domain, users, warp_upstream=warp.router_healthy())
+    relays = db.query(Relay).filter(Relay.dns_ready_at.is_not(None)).all()
+    text = caddyfile(
+        domain,
+        users,
+        warp_upstream=warp.router_healthy(),
+        relays=[{"domain": r.domain, "ping_secret": r.ping_secret} for r in relays],
+        panel_prefix=settings.panel_prefix,
+        instance_id=instance_id(),
+    )
+    path = settings.caddyfile_path
     try:
-        with open(settings.caddyfile_path) as f:
+        with open(path) as f:
             existing = f.read()
     except FileNotFoundError:
         existing = None
-    if text == existing:
-        return
-    _write(settings.caddyfile_path, text)
-    reloader.reload(text)
+    if text != existing:
+        _write(path, text)
+        _pending_reload.add(path)
+    if path in _pending_reload:
+        reloader.reload(text)
+        _pending_reload.remove(path)
 
 
 def sync_warp_domains(db: Session) -> None:

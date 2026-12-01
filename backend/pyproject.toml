@@ -3,6 +3,8 @@ name = "naive-singbox-backend"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
+  "dnspython>=2.6",
+  "josepy>=1.14",
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
   "sqlalchemy>=2.0",
@@ -21,3 +23,7 @@ dev = ["pytest>=8.3", "httpx>=0.27", "pytest-asyncio>=0.24"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
+
+[tool.setuptools.packages.find]
+# backend/ also holds the alembic/ migrations dir; only app/ is the package.
+include = ["app*"]
