@@ -144,10 +144,10 @@ def test_browser_sub_page_includes_usage(client, db_session):
     assert "250" in resp.text
 
 
-def test_subscription_excludes_disabled_relays_and_shows_healthy_alternate(client, db_session):
-    from app.models import Relay
-
+def test_subscription_single_outbound_through_healthy_relay(client, db_session):
+    # One node, reached through a relay: no per-relay entries, no selector.
     from datetime import datetime, timezone
+    from app.models import Relay
 
     ready = datetime.now(timezone.utc)
     db_session.add_all([
@@ -155,18 +155,34 @@ def test_subscription_excludes_disabled_relays_and_shows_healthy_alternate(clien
         Relay(name="A", domain="unreachable.example.net", status="unreachable", dns_ready_at=ready),
         Relay(name="B", domain="working.example.net", status="ok", dns_ready_at=ready),
         Relay(name="C", domain="disabled.example.net", enabled=False, status="ok", dns_ready_at=ready),
-        # Added in the panel but no DNS yet: Caddy has no cert for it, so
-        # handing it to clients would give them a dead route for up to 24 h.
-        Relay(name="D", domain="pending.example.net", status="pending"),
+        # Added in the panel but no DNS yet: Caddy has no cert for it.
+        Relay(name="0", domain="pending.example.net", status="ok"),
     ])
     db_session.commit()
     path = "/sub/relayprofile"
-    response = client.get(path, headers={"user-agent": "Hiddify"})
-    assert set(response.json()) == {"outbounds"}
-    assert {out["tag"] for out in response.json()["outbounds"]} == {"A", "B", "Авто", "Напрямую", "proxy"}
+    for ua, has_route in (("sing-box 1.12", True), ("HiddifyNext/2.0", False)):
+        body = client.get(path, headers={"user-agent": ua}).json()
+        assert len(body["outbounds"]) == 1
+        out = body["outbounds"][0]
+        assert out["tag"] == "proxy" and out["type"] == "naive"
+        assert out["server"] == "working.example.net"
+        assert out["tls"]["server_name"] == "working.example.net"
+        assert ("route" in body) is has_route
     browser = client.get(path, headers={"user-agent": _BROWSER_UA})
     assert '"alt_sub_url": "https://working.example.net/sub/relayprofile"' in browser.text
-    db_session.query(Relay).filter_by(name="B").one().status = "unreachable"
+
+
+def test_subscription_falls_back_to_main_domain_without_healthy_relay(client, db_session):
+    from datetime import datetime, timezone
+    from app.models import Relay
+
+    db_session.add_all([
+        Client(label="Phone", username="alice", password="p", sub_uuid="relayprofile"),
+        Relay(name="A", domain="down.example.net", status="unreachable",
+              dns_ready_at=datetime.now(timezone.utc)),
+    ])
     db_session.commit()
-    browser = client.get(path, headers={"user-agent": _BROWSER_UA})
+    body = client.get("/sub/relayprofile", headers={"user-agent": "sing-box"}).json()
+    assert [o["server"] for o in body["outbounds"]] == ["vpn.example.com"]
+    browser = client.get("/sub/relayprofile", headers={"user-agent": _BROWSER_UA})
     assert '"alt_sub_url":' not in browser.text

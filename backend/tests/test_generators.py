@@ -144,22 +144,6 @@ def test_relay_routes_and_panel_guards():
     assert "cert_issuer acme" in text
 
 
-def test_subscription_relays_and_direct_fallback():
-    relays = [{"name": "Москва-1", "domain": "msk.example.net"},
-              {"name": "СПб-1", "domain": "spb.example.net"}]
-    profile = json.loads(subscription("vpn.example.com", "u", "p", relays))
-    out = {entry["tag"]: entry for entry in profile["outbounds"]}
-    assert set(out) == {"Напрямую", "Москва-1", "СПб-1", "Авто", "proxy"}
-    assert out["Авто"]["outbounds"] == ["Москва-1", "СПб-1"]
-    assert out["proxy"]["default"] == "Авто"
-    assert out["Москва-1"]["tls"]["server_name"] == "msk.example.net"
-    assert profile["route"]["final"] == "proxy"
-    fragment = json.loads(subscription_outbounds("vpn.example.com", "u", "p", relays, False))
-    assert set(fragment) == {"outbounds"}
-    auto = next(entry for entry in fragment["outbounds"] if entry["tag"] == "Авто")
-    assert auto["outbounds"] == ["Москва-1", "СПб-1", "Напрямую"]
-
-
 def test_public_backend_routes_only_dispatch_get_with_single_segment():
     text = caddyfile("vpn.example.com", [], panel_prefix="p" * 20)
     matchers = {line.strip().split()[0]: line for line in text.splitlines() if " expression " in line}

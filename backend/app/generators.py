@@ -143,37 +143,7 @@ def _naive_outbound(domain: str, username: str, password: str) -> dict:
     }
 
 
-def build_outbounds(domain, username, password, relays: list[dict], any_relay_ok: bool) -> list[dict]:
-    direct = _naive_outbound(domain, username, password)
-    if not relays:
-        return [direct]
-
-    direct["tag"] = "Напрямую"
-    relay_outbounds = [
-        {**_naive_outbound(relay["domain"], username, password), "tag": relay["name"]}
-        for relay in sorted(relays, key=lambda relay: relay["name"])
-    ]
-    tags = [outbound["tag"] for outbound in relay_outbounds]
-    auto = {
-        "type": "urltest",
-        "tag": "Авто",
-        "outbounds": tags if any_relay_ok else [*tags, direct["tag"]],
-        "url": "https://www.gstatic.com/generate_204",
-        "interval": "3m",
-        "tolerance": 50,
-    }
-    selector = {
-        "type": "selector",
-        "tag": "proxy",
-        "outbounds": [auto["tag"], *tags, direct["tag"]],
-        "default": auto["tag"],
-    }
-    return [direct, *relay_outbounds, auto, selector]
-
-
-def subscription(
-    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
-) -> str:
+def subscription(domain: str, username: str, password: str) -> str:
     """Full standalone sing-box profile (log + mixed inbound + naive outbound +
     route). For "bare" clients (sing-box CLI/app, Karing) that run the config
     verbatim and need an inbound to listen on."""
@@ -185,16 +155,14 @@ def subscription(
             "listen": "127.0.0.1",
             "listen_port": 2082,
         }],
-        "outbounds": build_outbounds(domain, username, password, relays, any_relay_ok),
+        "outbounds": [_naive_outbound(domain, username, password)],
         "route": {"final": "proxy"},
     }
     return json.dumps(cfg, indent=2)
 
 
-def subscription_outbounds(
-    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
-) -> str:
+def subscription_outbounds(domain: str, username: str, password: str) -> str:
     """Outbounds-only fragment for "managed" clients (Hiddify, Happ) that inject
     their own tun inbound + route/dns. An embedded inbound bound to a specific
     IP breaks them (Happ: "Listen on specific ip"; Hiddify: route conflict)."""
-    return json.dumps({"outbounds": build_outbounds(domain, username, password, relays, any_relay_ok)}, indent=2)
+    return json.dumps({"outbounds": [_naive_outbound(domain, username, password)]}, indent=2)

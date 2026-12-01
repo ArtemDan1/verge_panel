@@ -37,7 +37,7 @@ def test_relay_crud_and_token_rotation(client, auth_headers, db_session, reloade
     assert client.get("/api/relays", headers=auth_headers).json() == []
 
 
-@pytest.mark.parametrize("name,domain", [("OK", "VPN.example.com"), ("OK", "bad_domain"), ("Авто", "ru.example.net")])
+@pytest.mark.parametrize("name,domain", [("OK", "VPN.example.com"), ("OK", "bad_domain"), ("   ", "ru.example.net")])
 def test_relay_validation(client, auth_headers, name, domain):
     assert client.post("/api/relays", json={"name": name, "domain": domain}, headers=auth_headers).status_code == 422
 

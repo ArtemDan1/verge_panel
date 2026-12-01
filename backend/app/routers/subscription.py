@@ -14,29 +14,34 @@ from app.generators import subscription_outbounds as gen_outbounds
 from app.subpage import is_browser, detect_platform, render_sub_page
 
 router = APIRouter(tags=["subscription"])
-SINGLE_OUTBOUND_UAS: tuple[str, ...] = ()
 
 def _safe_filename(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
     return cleaned or "profile"
 
 
-def _negotiate(
-    ua: str, domain: str, username: str, password: str, relays: list[Relay]
-) -> tuple[str, str]:
+def _negotiate(ua: str, server: str, username: str, password: str) -> tuple[str, str]:
     """Pick the subscription body + media type for the requesting client.
 
     - Hiddify injects its own tun inbound + route, so an embedded inbound
       breaks it — it gets an outbounds-only fragment.
     - Everything else (sing-box CLI/app, Karing, curl) gets the full profile.
     """
-    healthy = next((relay for relay in relays if relay.status == "ok"), None)
-    if any(agent in ua for agent in SINGLE_OUTBOUND_UAS):
-        domain = healthy.domain if healthy else domain
-        relays = []
-    render = gen_outbounds if "hiddify" in ua else gen_subscription
-    endpoints = [{"name": relay.name, "domain": relay.domain} for relay in relays]
-    return render(domain, username, password, endpoints, healthy is not None), "application/json"
+    if "hiddify" in ua:
+        return gen_outbounds(server, username, password), "application/json"
+    return gen_subscription(server, username, password), "application/json"
+
+
+def _entry_relay(db: Session) -> Relay | None:
+    """The relay clients should enter through: enabled, already served by Caddy
+    (DNS seen → in the Caddyfile → cert) and passing the health check. The
+    profile stays a single node; the relay only changes where clients connect."""
+    return (
+        db.query(Relay)
+        .filter(Relay.enabled.is_(True), Relay.dns_ready_at.is_not(None), Relay.status == "ok")
+        .order_by(Relay.name)
+        .first()
+    )
 
 
 @router.get("/sub/{sub_uuid}")
@@ -47,16 +52,10 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
     if c is None:
         return Response(status_code=404)
 
-    # Only relays Caddy already serves (DNS seen → in the Caddyfile → cert):
-    # a just-added relay would otherwise reach clients as a dead route.
-    relays = sorted(
-        db.query(Relay).filter(Relay.enabled.is_(True), Relay.dns_ready_at.is_not(None)).all(),
-        key=lambda relay: relay.name,
-    )
+    relay = _entry_relay(db)
     domain = settings.domain
     if is_browser(ua):
-        healthy = next((relay for relay in relays if relay.status == "ok"), None)
-        alt_sub_url = f"https://{healthy.domain}/sub/{c.sub_uuid}" if healthy else None
+        alt_sub_url = f"https://{relay.domain}/sub/{c.sub_uuid}" if relay else None
         sub_url = f"https://{domain}/sub/{c.sub_uuid}"
         usage = {
             "used_bytes": c.used_bytes,
@@ -70,7 +69,8 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
         )
         return Response(content=html, media_type="text/html")
 
-    body, media_type = _negotiate(ua.lower(), domain, c.username, c.password, relays)
+    server = relay.domain if relay else domain
+    body, media_type = _negotiate(ua.lower(), server, c.username, c.password)
 
     title = base64.b64encode(c.label.encode()).decode()
     total = c.traffic_limit_bytes or 0

@@ -97,8 +97,8 @@ class WarpDomainsOut(BaseModel):
 
 def _relay_name(value: str) -> str:
     name = value.strip()
-    if not 1 <= len(name) <= 32 or name.casefold() in {"авто", "напрямую", "proxy", "auto", "direct"}:
-        raise ValueError("Invalid or reserved relay name")
+    if not 1 <= len(name) <= 32:
+        raise ValueError("Relay name must be 1–32 characters")
     return name
 
 
