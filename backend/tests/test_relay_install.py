@@ -122,3 +122,46 @@ def test_install_script_does_base_server_setup():
     compose = render_compose()
     assert "nofile: 65535" in compose
     assert 'max-size: "10m"' in compose
+
+
+def test_install_script_never_pipes_into_grep_q():
+    # Under `set -o pipefail`, `grep -q` exits on the first match and the
+    # writer (e.g. the long `sshd -T` output) dies of SIGPIPE: the pipeline
+    # reports failure although the match was found. This aborted --harden
+    # on a stock Debian 12.
+    import re
+
+    from app.relay_install import render_install_script
+
+    script = render_install_script("vpn.example.com", "r1", "r1.example.net")
+    assert "set -euo pipefail" in script
+    assert not re.search(r"\|\s*grep\s+-\w*q", script)
+
+
+def test_harden_check_accepts_long_sshd_output(tmp_path):
+    # Run the script's own SSH verification against a fake sshd whose -T
+    # output is long enough to trigger SIGPIPE in a `| grep -q` pipeline.
+    from app.relay_install import render_install_script
+
+    script = render_install_script("vpn.example.com", "r1", "r1.example.net")
+    start = script.index("        sshd_effective=")
+    end = script.index("        systemctl reload ssh")
+    check = "\n".join(line[8:] for line in script[start:end].splitlines())
+    fake = tmp_path / "sshd"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        '[[ "$1" == -t ]] && exit 0\n'
+        "echo 'passwordauthentication no'; echo 'kbdinteractiveauthentication no'; seq 1 200000\n"
+    )
+    fake.chmod(0o755)
+    harness = tmp_path / "check.sh"
+    harness.write_text(
+        "set -euo pipefail\n"
+        f'PATH="{tmp_path}:$PATH"\n'
+        'ssh_config="$(mktemp)"\n'
+        + check
+        + "\necho VERIFIED\n"
+    )
+    result = subprocess.run(["bash", str(harness)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "VERIFIED" in result.stdout
