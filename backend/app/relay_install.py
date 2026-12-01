@@ -49,6 +49,36 @@ backend upstream_{port}
     return config
 
 
+def render_sysctl() -> str:
+    """Kernel tuning for a TCP relay: every client connection opens one more
+    outbound connection to the same upstream:443, so local ports, conntrack
+    and TIME_WAIT are what run out first on a small VPS."""
+    return """# verge-relay
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.ip_local_port_range = 10240 65535
+net.ipv4.tcp_tw_reuse = 1
+net.ipv4.tcp_fin_timeout = 15
+net.ipv4.tcp_keepalive_time = 300
+net.ipv4.tcp_keepalive_intvl = 30
+net.ipv4.tcp_keepalive_probes = 5
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_slow_start_after_idle = 0
+net.ipv4.tcp_max_syn_backlog = 8192
+net.core.somaxconn = 8192
+net.core.netdev_max_backlog = 16384
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.ipv4.tcp_rmem = 4096 87380 16777216
+net.ipv4.tcp_wmem = 4096 65536 16777216
+net.netfilter.nf_conntrack_max = 262144
+net.netfilter.nf_conntrack_tcp_timeout_established = 7200
+fs.file-max = 1048576
+vm.swappiness = 10
+"""
+
+
 def render_compose() -> str:
     return """services:
   haproxy:
@@ -58,6 +88,13 @@ def render_compose() -> str:
     # namespace; haproxy.cfg drops privileges after binding.
     user: root
     restart: always
+    ulimits:
+      nofile: 65535
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     healthcheck:
@@ -108,7 +145,28 @@ main() {{
 
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y curl ca-certificates ufw unattended-upgrades
+    apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
+    apt-get install -y curl ca-certificates ufw unattended-upgrades fail2ban python3-systemd
+    if ! command -v chronyd >/dev/null; then
+        apt-get install -y systemd-timesyncd || true
+    fi
+    timedatectl set-ntp true || true
+
+    # Swap on small VPSes: without it apt/docker pulls get OOM-killed.
+    mem_kb=$(awk '/^MemTotal:/ {{print $2}}' /proc/meminfo)
+    if (( mem_kb < 2000000 )) && [[ -z "$(swapon --show --noheadings)" ]] && [[ ! -e /swapfile ]]; then
+        if {{ fallocate -l 1G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=1024; }} &&
+           chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile; then
+            grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+        else
+            rm -f /swapfile
+            echo "Swap не создан (виртуализация не позволяет) — продолжаю" >&2
+        fi
+    fi
+
+    install -d /etc/systemd/journald.conf.d
+    printf '%s\\n' '[Journal]' 'SystemMaxUse=200M' > /etc/systemd/journald.conf.d/verge-relay.conf
+    systemctl restart systemd-journald || true
     if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
         docker_installer=$(mktemp)
         trap 'rm -f "$docker_installer"' EXIT
@@ -138,14 +196,27 @@ COMPOSE
     done
     ufw --force enable
 
+    # Kernel tuning (BBR, ports, conntrack). Modules are loaded now and on boot;
+    # -e skips keys a kernel lacks (e.g. no BBR in an OpenVZ container).
+    printf '%s\\n' tcp_bbr nf_conntrack > /etc/modules-load.d/verge-relay.conf
+    modprobe tcp_bbr 2>/dev/null || true
+    modprobe nf_conntrack 2>/dev/null || true
+    cat > /etc/sysctl.d/99-verge-relay.conf <<'SYSCTL'
+{render_sysctl().rstrip()}
+SYSCTL
+    sysctl -e -p /etc/sysctl.d/99-verge-relay.conf >/dev/null || true
+
+    # fail2ban for sshd: bans password brute force, never locks out key logins.
+    install -d /etc/fail2ban/jail.d
+    printf '%s\\n' '[sshd]' 'enabled = true' 'backend = systemd' > /etc/fail2ban/jail.d/verge-relay.local
+    systemctl enable fail2ban
+    systemctl restart fail2ban
+
     printf '%s\\n' 'APT::Periodic::Update-Package-Lists "1";' \\
         'APT::Periodic::Unattended-Upgrade "1";' > /etc/apt/apt.conf.d/20auto-upgrades
     systemctl enable --now apt-daily-upgrade.timer
 
     if "$harden"; then
-        apt-get install -y fail2ban python3-systemd
-        install -d /etc/fail2ban/jail.d
-        printf '%s\\n' '[sshd]' 'enabled = true' 'backend = systemd' > /etc/fail2ban/jail.d/verge-relay.local
         install -d /etc/ssh/sshd_config.d
         ssh_config=/etc/ssh/sshd_config.d/00-verge-relay.conf
         printf '%s\\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' > "$ssh_config"
@@ -156,13 +227,14 @@ COMPOSE
             exit 1
         fi
         systemctl reload ssh
-        systemctl enable fail2ban
-        systemctl restart fail2ban
     fi
 
     ip=$(curl -4fsS --max-time 10 https://api.ipify.org || true)
     printf 'Релей %s установлен. Поставьте A-запись %s → %s\\n' \\
         "$relay_name" "$relay_domain" "${{ip:-публичный IPv4 этого VPS}}"
+    if [[ -e /var/run/reboot-required ]]; then
+        echo "Обновилось ядро: перезагрузите сервер (reboot), релей поднимется сам."
+    fi
 }}
 
 main "$@" < /dev/null

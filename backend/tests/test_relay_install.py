@@ -79,3 +79,46 @@ def test_expired_and_unknown_token(client, db_session):
         response = client.get(f"/i/{token}")
         assert response.status_code == 404
         assert response.content == b""
+
+
+def test_sysctl_tuning_for_relay():
+    from app.relay_install import render_sysctl
+
+    conf = render_sysctl()
+    for line in (
+        "net.core.default_qdisc = fq",
+        "net.ipv4.tcp_congestion_control = bbr",
+        # every client connection opens one outbound to the same upstream:443
+        "net.ipv4.ip_local_port_range = 10240 65535",
+        "net.ipv4.tcp_tw_reuse = 1",
+        "net.ipv4.tcp_mtu_probing = 1",
+        "net.core.somaxconn = 8192",
+        "net.netfilter.nf_conntrack_max = 262144",
+        "fs.file-max = 1048576",
+    ):
+        assert line in conf
+
+
+def test_install_script_does_base_server_setup():
+    from app.relay_install import render_compose, render_install_script
+
+    script = render_install_script("vpn.example.com", "r1", "r1.example.net")
+    assert "full-upgrade" in script and "--force-confold" in script
+    assert "/etc/sysctl.d/99-verge-relay.conf" in script
+    # unknown keys (no conntrack/bbr module) must not abort the install
+    assert "sysctl -e -p /etc/sysctl.d/99-verge-relay.conf" in script
+    assert "/etc/modules-load.d/verge-relay.conf" in script
+    assert "/swapfile" in script and "MemTotal" in script
+    assert "timedatectl set-ntp true" in script
+    assert "SystemMaxUse=200M" in script
+    assert "/var/run/reboot-required" in script
+    # fail2ban for sshd is on by default; only key-only SSH needs --harden
+    harden_block = script.split('if "$harden"; then', 2)[2]
+    assert "fail2ban" not in harden_block
+    assert script.index("jail.d/verge-relay.local") < script.index("PasswordAuthentication no")
+    # sysctl applied after ufw so nf_conntrack is loaded
+    assert script.index("ufw --force enable") < script.index("sysctl -e -p")
+
+    compose = render_compose()
+    assert "nofile: 65535" in compose
+    assert 'max-size: "10m"' in compose
