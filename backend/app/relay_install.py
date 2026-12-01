@@ -133,7 +133,8 @@ main() {{
     if "$harden"; then
         has_key=false
         while IFS=: read -r user _ _ _ _ home _; do
-            if [[ "$user" == root ]] || id -nG "$user" | tr ' ' '\\n' | grep -Fxq sudo; then
+            # No pipes into grep -q: under pipefail its early exit SIGPIPEs the writer.
+            if [[ "$user" == root || " $(id -nG "$user") " == *" sudo "* ]]; then
                 if ssh-keygen -l -f "$home/.ssh/authorized_keys" >/dev/null 2>&1; then
                     has_key=true
                     break
@@ -220,8 +221,10 @@ SYSCTL
         install -d /etc/ssh/sshd_config.d
         ssh_config=/etc/ssh/sshd_config.d/00-verge-relay.conf
         printf '%s\\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' > "$ssh_config"
-        if ! sshd -t || ! sshd -T | grep -Fxq 'passwordauthentication no' ||
-           ! sshd -T | grep -Fxq 'kbdinteractiveauthentication no'; then
+        # Capture first: piping sshd -T into grep -q fails under pipefail (SIGPIPE).
+        sshd_effective=$(sshd -t && sshd -T) || sshd_effective=""
+        if ! grep -Fxq 'passwordauthentication no' <<<"$sshd_effective" ||
+           ! grep -Fxq 'kbdinteractiveauthentication no' <<<"$sshd_effective"; then
             rm -f "$ssh_config"
             echo "Не удалось применить SSH-настройки" >&2
             exit 1
