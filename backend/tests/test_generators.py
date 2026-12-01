@@ -5,7 +5,7 @@ from app.generators import caddyfile, subscription, subscription_outbounds
 
 def test_caddyfile_contains_domain_and_routes():
     text = caddyfile("vpn.example.com", [{"username": "u", "password": "p"}])
-    assert "debug" in text
+    assert "\tdebug\n" not in text
     assert "protocols h1 h2" in text
     # ":443," catch-all (no host matcher) is required so naive CONNECT requests
     # — whose Host is the *destination*, not our domain — reach forward_proxy.
@@ -15,9 +15,9 @@ def test_caddyfile_contains_domain_and_routes():
     # probe_resistance lets non-proxy requests fall through to the web routes
     # instead of getting a 407 (otherwise /admin and the masking site break).
     assert "probe_resistance" in text
-    assert "handle /api/* {" in text
-    assert "handle /sub/* {" in text
-    assert "handle_path /admin/* {" in text
+    assert "handle @api {" in text
+    assert "handle @sub {" in text
+    assert "handle @panel {" in text
     assert "reverse_proxy fastapi:8000" in text
     assert "reverse_proxy frontend:80" in text
     assert "/srv/fallback" in text
@@ -61,7 +61,7 @@ def test_caddyfile_no_users_omits_forward_proxy():
     assert "forward_proxy {" not in text
     assert "probe_resistance" not in text
     # the web routes must still be present so the panel/site keeps working
-    assert "handle /api/* {" in text
+    assert "handle @api {" in text
     assert "/srv/fallback" in text
 
 
@@ -123,3 +123,46 @@ def test_caddyfile_warp_upstream_added_when_enabled():
 def test_caddyfile_no_warp_upstream_by_default():
     text = caddyfile("vpn.example.com", [{"username": "u", "password": "p"}])
     assert "upstream socks5://warp-router:1080" not in text
+
+
+def test_relay_routes_and_panel_guards():
+    users = [{"username": "u", "password": "p"}]
+    relays = [{"domain": "b.net", "ping_secret": "B"}, {"domain": "a.net", "ping_secret": "A"}]
+    text = caddyfile("vpn.example.com", users, relays=relays, panel_prefix="p" * 20, instance_id="identity")
+    assert ":443, vpn.example.com, a.net, b.net {" in text
+    assert text.split("route {", 1)[1].lstrip().startswith("forward_proxy {")
+    assert 'server_name} == "vpn.example.com" && {http.request.host} == "vpn.example.com"' in text
+    assert 'server_name} == "a.net" && {path} == "/A/ping"' in text
+    assert 'respond "identity" 200' in text
+    # /sub, /i and the public /s assets: every upstream 404 must look like
+    # the masking site's own 404, not FastAPI JSON or nginx's error page.
+    assert text.count("handle_response @nf") == 3
+    assets_block = text.split("handle @assets {", 1)[1].split("\n\t\t}\n", 1)[0]
+    assert "error 404" in assets_block
+    assert "/admin" not in text
+    assert "strict_sni_host" not in text
+    assert "cert_issuer acme" in text
+
+
+def test_subscription_relays_and_direct_fallback():
+    relays = [{"name": "Москва-1", "domain": "msk.example.net"},
+              {"name": "СПб-1", "domain": "spb.example.net"}]
+    profile = json.loads(subscription("vpn.example.com", "u", "p", relays))
+    out = {entry["tag"]: entry for entry in profile["outbounds"]}
+    assert set(out) == {"Напрямую", "Москва-1", "СПб-1", "Авто", "proxy"}
+    assert out["Авто"]["outbounds"] == ["Москва-1", "СПб-1"]
+    assert out["proxy"]["default"] == "Авто"
+    assert out["Москва-1"]["tls"]["server_name"] == "msk.example.net"
+    assert profile["route"]["final"] == "proxy"
+    fragment = json.loads(subscription_outbounds("vpn.example.com", "u", "p", relays, False))
+    assert set(fragment) == {"outbounds"}
+    auto = next(entry for entry in fragment["outbounds"] if entry["tag"] == "Авто")
+    assert auto["outbounds"] == ["Москва-1", "СПб-1", "Напрямую"]
+
+
+def test_public_backend_routes_only_dispatch_get_with_single_segment():
+    text = caddyfile("vpn.example.com", [], panel_prefix="p" * 20)
+    matchers = {line.strip().split()[0]: line for line in text.splitlines() if " expression " in line}
+    for route, path in (("@sub", "/sub"), ("@install", "/i")):
+        assert "method('GET')" in matchers[route]
+        assert f"!path('{path}/*/*')" in matchers[route]

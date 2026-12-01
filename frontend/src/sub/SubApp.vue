@@ -44,6 +44,7 @@ onMounted(async () => {
 
       <div class="mt-6 flex flex-col gap-2">
         <a class="btn" :href="sub.deeplinks.verge">Импорт в Verge</a>
+        <a v-if="sub.alt_sub_url" class="btn-ghost" :href="sub.alt_sub_url">Запасная ссылка через релей</a>
         <button class="btn-ghost mt-1" @click="copyLink">
           {{ copied ? 'Скопировано!' : 'Скопировать ссылку' }}
         </button>

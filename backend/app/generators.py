@@ -1,13 +1,58 @@
 import json
 
 
-def caddyfile(domain: str, users: list[dict], warp_upstream: bool = False) -> str:
-    """Caddyfile for a NaiveProxy server based on caddy-forwardproxy.
-
-    Caddy itself is the naive endpoint: forward_proxy handles authenticated
-    CONNECT (proxy) traffic, while non-proxy requests fall through to the
-    reverse_proxy routes (/api, /sub, /admin) and finally the masking site.
-    """
+def caddyfile(
+    domain: str,
+    users: list[dict],
+    warp_upstream: bool = False,
+    relays: list[dict] = (),
+    panel_prefix: str = "admin",
+    instance_id: str = "",
+) -> str:
+    """Keep CONNECT ahead of the SNI and Host checks for web routes."""
+    domain = domain.lower()
+    relays = sorted(relays, key=lambda relay: relay["domain"])
+    domains = [domain, *(relay["domain"] for relay in relays)]
+    addresses = ", ".join([":443", *domains])
+    sni = "{http.request.tls.server_name}"
+    main = f'{sni} == "{domain}" && {{http.request.host}} == "{domain}"'
+    ours = f"{sni} in {json.dumps(domains)}"
+    panel = f"/{panel_prefix}"
+    matchers = [
+        f"@sub expression `({ours}) && method('GET') && path('/sub/*') && !path('/sub/*/*')`",
+        f"@assets expression `({ours}) && path('/s/assets/*', '/s/branding/*')`",
+        f"@install expression `({main}) && method('GET') && path('/i/*') && !path('/i/*/*')`",
+        f"@api expression `({main}) && path('{panel}/api/*')`",
+        f"@panel_root expression `({main}) && path('{panel}')`",
+        f"@panel expression `({main}) && path('{panel}/*')`",
+    ]
+    extra_routes = []
+    for index, relay in enumerate(relays):
+        matchers.append(
+            f'@ping_{index} expression `{sni} == "{relay["domain"]}" '
+            f'&& {{path}} == "/{relay["ping_secret"]}/ping"`'
+        )
+        extra_routes.append(
+            f'handle @ping_{index} {{\n\t\t\trespond "{instance_id}" 200\n\t\t}}'
+        )
+    if panel_prefix == "admin":
+        matchers.append(f"@legacy_api expression `({main}) && path('/api/*')`")
+        extra_routes.append(
+            "handle @legacy_api {\n\t\t\treverse_proxy fastapi:8000 {\n"
+            "\t\t\t\theader_down -Server\n\t\t\t}\n\t\t}"
+        )
+    guarded_routes = "".join(f"\t\t{line}\n" for line in [*matchers, *extra_routes])
+    # Public upstreams: any 404 is rewritten into Caddy's own error 404 so it is
+    # byte-identical to the masking site's 404 (no FastAPI JSON, no nginx page).
+    masked = """ {
+				header_down -Server
+				@nf status 404
+				handle_response @nf {
+					error 404
+				}
+			}"""
+    public_backend = "reverse_proxy fastapi:8000" + masked
+    public_frontend = "reverse_proxy frontend:80" + masked
     # Sort users deterministically: the DB query has no ORDER BY, so row order
     # can drift (e.g. after usage-counter updates rewrite the heap). Any drift
     # would change this text and make the maintenance loop hot-reload Caddy on
@@ -37,8 +82,8 @@ def caddyfile(domain: str, users: list[dict], warp_upstream: bool = False) -> st
         else ""
     )
     return f"""{{
-\tdebug
 \tadmin :2019
+\tcert_issuer acme
 \tservers {{
 \t\tprotocols h1 h2
 \t}}
@@ -53,16 +98,29 @@ def caddyfile(domain: str, users: list[dict], warp_upstream: bool = False) -> st
 \t}}
 }}
 
-:443, {domain} {{
+{addresses} {{
 \troute {{
-{forward_proxy_block}\t\thandle /api/* {{
-\t\t\treverse_proxy fastapi:8000
+{forward_proxy_block}{guarded_routes}\t\thandle @sub {{
+\t\t\t{public_backend}
 \t\t}}
-\t\thandle /sub/* {{
-\t\t\treverse_proxy fastapi:8000
+\t\thandle @assets {{
+\t\t\t{public_frontend}
 \t\t}}
-\t\thandle_path /admin/* {{
-\t\t\treverse_proxy frontend:80
+\t\thandle @install {{
+\t\t\t{public_backend}
+\t\t}}
+\t\thandle @api {{
+\t\t\turi strip_prefix {panel}
+\t\t\treverse_proxy fastapi:8000 {{
+\t\t\t\theader_down -Server
+\t\t\t}}
+\t\t}}
+\t\tredir @panel_root {panel}/
+\t\thandle @panel {{
+\t\t\turi strip_prefix {panel}
+\t\t\treverse_proxy frontend:80 {{
+\t\t\t\theader_down -Server
+\t\t\t}}
 \t\t}}
 \t\thandle {{
 \t\t\troot * /srv/fallback
@@ -85,7 +143,37 @@ def _naive_outbound(domain: str, username: str, password: str) -> dict:
     }
 
 
-def subscription(domain: str, username: str, password: str) -> str:
+def build_outbounds(domain, username, password, relays: list[dict], any_relay_ok: bool) -> list[dict]:
+    direct = _naive_outbound(domain, username, password)
+    if not relays:
+        return [direct]
+
+    direct["tag"] = "Напрямую"
+    relay_outbounds = [
+        {**_naive_outbound(relay["domain"], username, password), "tag": relay["name"]}
+        for relay in sorted(relays, key=lambda relay: relay["name"])
+    ]
+    tags = [outbound["tag"] for outbound in relay_outbounds]
+    auto = {
+        "type": "urltest",
+        "tag": "Авто",
+        "outbounds": tags if any_relay_ok else [*tags, direct["tag"]],
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": "3m",
+        "tolerance": 50,
+    }
+    selector = {
+        "type": "selector",
+        "tag": "proxy",
+        "outbounds": [auto["tag"], *tags, direct["tag"]],
+        "default": auto["tag"],
+    }
+    return [direct, *relay_outbounds, auto, selector]
+
+
+def subscription(
+    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
+) -> str:
     """Full standalone sing-box profile (log + mixed inbound + naive outbound +
     route). For "bare" clients (sing-box CLI/app, Karing) that run the config
     verbatim and need an inbound to listen on."""
@@ -97,14 +185,16 @@ def subscription(domain: str, username: str, password: str) -> str:
             "listen": "127.0.0.1",
             "listen_port": 2082,
         }],
-        "outbounds": [_naive_outbound(domain, username, password)],
+        "outbounds": build_outbounds(domain, username, password, relays, any_relay_ok),
         "route": {"final": "proxy"},
     }
     return json.dumps(cfg, indent=2)
 
 
-def subscription_outbounds(domain: str, username: str, password: str) -> str:
+def subscription_outbounds(
+    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
+) -> str:
     """Outbounds-only fragment for "managed" clients (Hiddify, Happ) that inject
     their own tun inbound + route/dns. An embedded inbound bound to a specific
     IP breaks them (Happ: "Listen on specific ip"; Hiddify: route conflict)."""
-    return json.dumps({"outbounds": [_naive_outbound(domain, username, password)]}, indent=2)
+    return json.dumps({"outbounds": build_outbounds(domain, username, password, relays, any_relay_ok)}, indent=2)

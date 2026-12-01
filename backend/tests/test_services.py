@@ -83,3 +83,35 @@ def test_apply_proxy_no_upstream_when_router_down(tmp_path, monkeypatch):
     db = _db_with([_active_client()])
     services.apply_proxy(db, MagicMock())
     assert "upstream socks5://warp-router:1080" not in cf.read_text()
+
+
+def test_apply_proxy_includes_only_dns_ready_relays(db_session, reloader, tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.models import Relay
+    from app.services import apply_proxy
+
+    path = tmp_path / "Caddyfile"
+    monkeypatch.setattr("app.services.settings.caddyfile_path", str(path))
+    db_session.add_all([
+        Relay(name="Ready", domain="ready.example.net", enabled=False,
+              dns_ready_at=datetime.now(timezone.utc)),
+        Relay(name="Waiting", domain="waiting.example.net"),
+    ])
+    db_session.commit()
+    apply_proxy(db_session, reloader)
+    assert "ready.example.net" in path.read_text()
+    assert "waiting.example.net" not in path.read_text()
+
+
+def test_apply_proxy_retries_failed_reload(db_session, reloader, tmp_path, monkeypatch):
+    import pytest
+    from app.services import apply_proxy
+
+    monkeypatch.setattr("app.services.settings.caddyfile_path", str(tmp_path / "Caddyfile"))
+    reloader.reload.side_effect = [OSError("Caddy unavailable"), None]
+    with pytest.raises(OSError):
+        apply_proxy(db_session, reloader)
+    apply_proxy(db_session, reloader)
+    apply_proxy(db_session, reloader)
+    assert reloader.reload.call_count == 2

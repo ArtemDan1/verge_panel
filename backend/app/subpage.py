@@ -24,17 +24,19 @@ def build_deeplinks(sub_url: str) -> dict[str, str]:
     }
 
 
-_ASSET_JS = "/admin/assets/sub.js"
-_ASSET_CSS = "/admin/assets/sub.css"
-_ICON_SVG = "/admin/branding/verge-app-icon-dark.svg"
-_ICON_PNG = "/admin/branding/verge-app-icon-1024.png"
+_ASSET_JS = "/s/assets/sub.js"
+_ASSET_CSS = "/s/assets/sub.css"
+_ICON_SVG = "/s/branding/verge-app-icon-dark.svg"
+_ICON_PNG = "/s/branding/verge-app-icon-1024.png"
 _HEAD_BRANDING = (
     f'<link rel="icon" href="{_ICON_SVG}">\n'
     f'<link rel="apple-touch-icon" href="{_ICON_PNG}">'
 )
 
 
-def render_sub_page(label: str, sub_url: str, platform: str, usage: dict) -> str:
+def render_sub_page(
+    label: str, sub_url: str, platform: str, usage: dict, alt_sub_url: str | None = None
+) -> str:
     payload = {
         "label": label,
         "sub_url": sub_url,
@@ -42,6 +44,8 @@ def render_sub_page(label: str, sub_url: str, platform: str, usage: dict) -> str
         "deeplinks": build_deeplinks(sub_url),
         "usage": usage,
     }
+    if alt_sub_url:
+        payload["alt_sub_url"] = alt_sub_url
     # json.dumps escapes quotes; additionally neutralize "</" so a label can
     # never break out of the inline <script> element.
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
@@ -58,18 +62,5 @@ def render_sub_page(label: str, sub_url: str, platform: str, usage: dict) -> str
 <body>
 <div id="sub"></div>
 <script type="module" src="{_ASSET_JS}"></script>
-</body>
-</html>"""
-
-
-def render_sub_404() -> str:
-    return """<!doctype html>
-<html lang="ru">
-<head><meta charset="utf-8"><title>Не найдено · Verge Panel</title>
-<link rel="icon" href="/admin/branding/verge-app-icon-dark.svg">
-<link rel="stylesheet" href="/admin/assets/sub.css"></head>
-<body style="font-family:system-ui;padding:3rem;text-align:center">
-<h1>Подписка не найдена</h1>
-<p>Ссылка недействительна или подписка отключена.</p>
 </body>
 </html>"""

@@ -1,5 +1,8 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from time import monotonic
 
 from fastapi import FastAPI
 
@@ -51,6 +54,36 @@ async def _maintenance_loop():
         await asyncio.sleep(60)
 
 
+def _check_relays(check_caa: bool):
+    from app.caa import check_all_caa
+    from app.db import SessionLocal
+    from app.relays import check_all
+    from app.reloader import AdminApiReloader
+
+    with SessionLocal() as db:
+        check_all(db, AdminApiReloader(), datetime.now(timezone.utc))
+    if check_caa:
+        with SessionLocal() as db:
+            check_all_caa(db)
+
+
+async def _relay_loop():
+    from app.runtime import restore_lock
+
+    next_caa_check = 0.0
+
+    while True:
+        if not restore_lock.is_set():
+            try:
+                check_caa = monotonic() >= next_caa_check
+                await asyncio.to_thread(_check_relays, check_caa)
+                if check_caa:
+                    next_caa_check = monotonic() + 600
+            except Exception:
+                logging.getLogger(__name__).exception("Relay checks failed")
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.db import SessionLocal
@@ -63,7 +96,11 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    tasks = [asyncio.create_task(_usage_loop()), asyncio.create_task(_maintenance_loop())]
+    tasks = [
+        asyncio.create_task(_usage_loop()),
+        asyncio.create_task(_maintenance_loop()),
+        asyncio.create_task(_relay_loop()),
+    ]
     try:
         yield
     finally:
@@ -73,7 +110,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Verge Panel", lifespan=lifespan)
-    from app.routers import auth, clients, subscription, warp as warp_router
+    from app.routers import auth, clients, install, relays, subscription, warp as warp_router
     from app import backup
 
     app.include_router(auth.router, prefix="/api")
@@ -81,6 +118,8 @@ def create_app() -> FastAPI:
     app.include_router(backup.router, prefix="/api")
     app.include_router(warp_router.router, prefix="/api")
     app.include_router(subscription.router)
+    app.include_router(install.router)
+    app.include_router(relays.router, prefix="/api")
 
     @app.get("/health")
     def health():
