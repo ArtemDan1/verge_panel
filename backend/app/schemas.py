@@ -155,6 +155,7 @@ class RelayOut(BaseModel):
 
 class RelayInstallCommand(BaseModel):
     install_command: str
+    install_script: str
 
 
 class RelayCreated(RelayOut, RelayInstallCommand):

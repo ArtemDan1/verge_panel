@@ -9,7 +9,7 @@ from app.config import settings
 from app.db import get_db
 from app.deps import get_current_admin, get_reloader
 from app.models import Relay
-from app.relay_install import issue_install_token
+from app.relay_install import issue_install_token, render_install_script
 from app.reloader import Reloader
 from app.schemas import PanelMeta, RelayCreate, RelayCreated, RelayInstallCommand, RelayOut, RelayUpdate
 from app.services import apply_proxy
@@ -32,9 +32,13 @@ def _commit(db: Session) -> None:
         raise HTTPException(409, "Relay name or domain already exists") from exc
 
 
-def _new_command(relay: Relay) -> str:
+def _new_install(relay: Relay) -> RelayInstallCommand:
+    script = render_install_script(settings.domain, relay.name, relay.domain)
     token = issue_install_token(relay, datetime.now(timezone.utc))
-    return f"curl -fsSL https://{settings.domain}/i/{token} | bash"
+    return RelayInstallCommand(
+        install_command=f"curl -fsSL https://{settings.domain}/i/{token} | bash",
+        install_script=script,
+    )
 
 
 @router.get("/relays", response_model=list[RelayOut])
@@ -45,10 +49,10 @@ def list_relays(db: Session = Depends(get_db)):
 @router.post("/relays", response_model=RelayCreated, status_code=201)
 def create_relay(payload: RelayCreate, db: Session = Depends(get_db)):
     relay = Relay(**payload.model_dump())
-    command = _new_command(relay)
+    install = _new_install(relay)
     db.add(relay)
     _commit(db)
-    return RelayCreated(**RelayOut.model_validate(relay).model_dump(), install_command=command)
+    return RelayCreated(**RelayOut.model_validate(relay).model_dump(), **install.model_dump())
 
 
 @router.get("/relays/caa", response_model=dict[str, str | None])
@@ -80,9 +84,9 @@ def delete_relay(
 
 @router.post("/relays/{relay_id}/install-token", response_model=RelayInstallCommand)
 def new_install_token(relay_id: int, db: Session = Depends(get_db)):
-    command = _new_command(_get_relay(db, relay_id))
+    install = _new_install(_get_relay(db, relay_id))
     _commit(db)
-    return RelayInstallCommand(install_command=command)
+    return install
 
 
 @router.get("/panel/meta", response_model=PanelMeta)
