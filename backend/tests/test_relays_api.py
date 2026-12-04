@@ -25,6 +25,11 @@ def test_relay_crud_and_token_rotation(client, auth_headers, db_session, reloade
     assert rotation.status_code == 200
     old_token = relay["install_command"].split("/i/")[1].split()[0]
     assert client.get(f"/i/{old_token}").status_code == 404
+    new_install = rotation.json()
+    new_token = new_install["install_command"].split("/i/")[1].split()[0]
+    downloaded = client.get(f"/i/{new_token}")
+    assert downloaded.status_code == 200
+    assert relay["install_script"] == new_install["install_script"] == downloaded.text
 
     from app.services import apply_proxy
 

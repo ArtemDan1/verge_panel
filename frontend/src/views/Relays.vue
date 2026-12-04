@@ -29,7 +29,7 @@ const loadError = ref(false)
 const loaded = ref(false)
 const dialog = ref(null)
 const selected = ref(null)
-const command = ref('')
+const installation = ref(null)
 const name = ref('')
 const domain = ref('')
 const busy = ref(false)
@@ -83,15 +83,14 @@ function create() {
   return mutate(async () => {
     const relay = await api.createRelay({ name: name.value, domain: domain.value })
     selected.value = relay
-    command.value = relay.install_command
+    installation.value = relay
     dialog.value = 'command'
   })
 }
 
 function newCommand() {
   return mutate(async () => {
-    const response = await api.newInstallToken(selected.value.id)
-    command.value = response.install_command
+    installation.value = await api.newInstallToken(selected.value.id)
     dialog.value = 'command'
   })
 }
@@ -177,7 +176,7 @@ async function copy(value) {
   </div>
 
   <Dialog :open="dialog !== null" @update:open="open => { if (!open && !busy) dialog = null }">
-    <DialogContent>
+    <DialogContent :class="dialog === 'command' ? 'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl' : ''">
       <template v-if="dialog === 'create'">
         <DialogHeader>
           <DialogTitle>Добавить релей</DialogTitle>
@@ -198,13 +197,23 @@ async function copy(value) {
 
       <template v-else-if="dialog === 'command'">
         <DialogHeader>
-          <DialogTitle>Команда установки</DialogTitle>
+          <DialogTitle>Установка релея</DialogTitle>
           <DialogDescription>Запустите на VPS от root. Для SSH только по ключам добавьте ключ и замените <code>bash</code> на <code>bash -s -- --harden</code>.</DialogDescription>
         </DialogHeader>
-        <pre class="whitespace-pre-wrap break-all rounded bg-muted p-3 text-sm">{{ command }}</pre>
+        <pre class="whitespace-pre-wrap break-all rounded bg-muted p-3 text-sm">{{ installation.install_command }}</pre>
+        <Button class="justify-self-start" @click="copy(installation.install_command)">Скопировать команду</Button>
+        <details class="min-w-0 space-y-3">
+          <summary class="cursor-pointer font-medium">Показать скрипт установки</summary>
+          <p class="text-sm text-muted-foreground">
+            Если VPS не может скачать скрипт с панели, скопируйте его в файл <code>install.sh</code>
+            на VPS и запустите от root командой <code>bash install.sh</code>.
+            Для SSH только по ключам сначала добавьте ключ и запустите <code>bash install.sh --harden</code>.
+          </p>
+          <pre class="max-h-64 overflow-auto rounded bg-muted p-3 text-xs" tabindex="0" aria-label="Скрипт установки">{{ installation.install_script }}</pre>
+          <Button variant="outline" @click="copy(installation.install_script)">Скопировать скрипт</Button>
+        </details>
         <p class="text-sm">Поставьте A-запись <strong>{{ selected.domain }}</strong> на IP релея.</p>
         <p v-if="record" class="break-all text-sm">CAA-запись для этого домена <code>{{ record }}</code></p>
-        <DialogFooter><Button @click="copy(command)">Скопировать команду</Button></DialogFooter>
       </template>
 
       <template v-else-if="dialog === 'actions'">
