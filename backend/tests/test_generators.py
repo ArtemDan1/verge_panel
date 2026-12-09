@@ -150,3 +150,18 @@ def test_public_backend_routes_only_dispatch_get_with_single_segment():
     for route, path in (("@sub", "/sub"), ("@install", "/i")):
         assert "method('GET')" in matchers[route]
         assert f"!path('{path}/*/*')" in matchers[route]
+
+
+def test_subscription_relays_auto_and_direct():
+    relays = [{"name": "СПб-1", "domain": "spb.example.net"},
+              {"name": "Москва-1", "domain": "msk.example.net"}]
+    profile = json.loads(subscription("vpn.example.com", "u", "p", relays))
+    out = {entry["tag"]: entry for entry in profile["outbounds"]}
+    assert out["proxy"]["outbounds"] == ["Авто", "Через Москва-1", "Через СПб-1", "Напрямую"]
+    assert out["Авто"]["outbounds"] == ["Через Москва-1", "Через СПб-1"]
+    assert out["Через Москва-1"]["tls"]["server_name"] == "msk.example.net"
+    fallback = json.loads(subscription("vpn.example.com", "u", "p", relays, any_relay_ok=False))
+    auto = next(entry for entry in fallback["outbounds"] if entry["tag"] == "Авто")
+    assert auto["outbounds"][-1] == "Напрямую"
+    fragment = json.loads(subscription_outbounds("vpn.example.com", "u", "p", relays))
+    assert [entry["type"] for entry in fragment["outbounds"]] == ["naive"] * 3

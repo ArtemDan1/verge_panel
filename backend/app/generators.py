@@ -143,8 +143,61 @@ def _naive_outbound(domain: str, username: str, password: str) -> dict:
     }
 
 
-def subscription(domain: str, username: str, password: str) -> str:
-    """Full standalone sing-box profile (log + mixed inbound + naive outbound +
+AUTO_TAG = "Авто"
+DIRECT_TAG = "Напрямую"
+TEST_URL = "https://www.gstatic.com/generate_204"
+
+
+def relay_tag(name: str) -> str:
+    # A prefix keeps relay tags apart from "Авто", "Напрямую" and "proxy",
+    # so relay names need no reserved words.
+    return f"Через {name}"
+
+
+def build_nodes(domain: str, username: str, password: str, relays=()) -> list[dict]:
+    """One naive outbound per entry point: the main domain plus each relay."""
+    direct = {**_naive_outbound(domain, username, password), "tag": DIRECT_TAG}
+    via = [
+        {**_naive_outbound(relay["domain"], username, password), "tag": relay_tag(relay["name"])}
+        for relay in sorted(relays, key=lambda relay: relay["name"])
+    ]
+    return [*via, direct]
+
+
+def build_outbounds(
+    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
+) -> list[dict]:
+    """Nodes + an urltest "Авто" + the "proxy" selector (default "Авто").
+
+    Clients show the urltest's current pick, so "Авто" tells which path works.
+    While some relay is healthy, "Напрямую" stays out of "Авто": a throttled
+    direct route can still pass the tiny generate_204 probe and win on ping.
+    """
+    if not relays:
+        return [_naive_outbound(domain, username, password)]
+    nodes = build_nodes(domain, username, password, relays)
+    relay_tags = [node["tag"] for node in nodes[:-1]]
+    auto = {
+        "type": "urltest",
+        "tag": AUTO_TAG,
+        "outbounds": relay_tags if any_relay_ok else [*relay_tags, DIRECT_TAG],
+        "url": TEST_URL,
+        "interval": "3m",
+        "tolerance": 50,
+    }
+    selector = {
+        "type": "selector",
+        "tag": "proxy",
+        "outbounds": [AUTO_TAG, *relay_tags, DIRECT_TAG],
+        "default": AUTO_TAG,
+    }
+    return [selector, auto, *nodes]
+
+
+def subscription(
+    domain: str, username: str, password: str, relays=(), any_relay_ok: bool = True
+) -> str:
+    """Full standalone sing-box profile (log + mixed inbound + outbounds +
     route). For "bare" clients (sing-box CLI/app, Karing) that run the config
     verbatim and need an inbound to listen on."""
     cfg = {
@@ -155,14 +208,20 @@ def subscription(domain: str, username: str, password: str) -> str:
             "listen": "127.0.0.1",
             "listen_port": 2082,
         }],
-        "outbounds": [_naive_outbound(domain, username, password)],
+        "outbounds": build_outbounds(domain, username, password, relays, any_relay_ok),
         "route": {"final": "proxy"},
     }
     return json.dumps(cfg, indent=2)
 
 
-def subscription_outbounds(domain: str, username: str, password: str) -> str:
+def subscription_outbounds(domain: str, username: str, password: str, relays=()) -> str:
     """Outbounds-only fragment for "managed" clients (Hiddify, Happ) that inject
     their own tun inbound + route/dns. An embedded inbound bound to a specific
-    IP breaks them (Happ: "Listen on specific ip"; Hiddify: route conflict)."""
-    return json.dumps({"outbounds": [_naive_outbound(domain, username, password)]}, indent=2)
+    IP breaks them (Happ: "Listen on specific ip"; Hiddify: route conflict).
+
+    Only plain nodes: Hiddify wraps them in its own selector and auto (urltest)
+    group and shows which node auto picked; our own groups would be nested in it.
+    """
+    if not relays:
+        return json.dumps({"outbounds": [_naive_outbound(domain, username, password)]}, indent=2)
+    return json.dumps({"outbounds": build_nodes(domain, username, password, relays)}, indent=2)
