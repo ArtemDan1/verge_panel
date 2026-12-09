@@ -20,27 +20,32 @@ def _safe_filename(name: str) -> str:
     return cleaned or "profile"
 
 
-def _negotiate(ua: str, server: str, username: str, password: str) -> tuple[str, str]:
+def _negotiate(
+    ua: str, domain: str, username: str, password: str, relays: list[Relay]
+) -> tuple[str, str]:
     """Pick the subscription body + media type for the requesting client.
 
     - Hiddify injects its own tun inbound + route, so an embedded inbound
-      breaks it — it gets an outbounds-only fragment.
-    - Everything else (sing-box CLI/app, Karing, curl) gets the full profile.
+      breaks it — it gets an outbounds-only fragment of plain nodes.
+    - Everything else (sing-box CLI/app, Karing, curl) gets the full profile
+      with a selector: "Авто" (urltest), each relay, "Напрямую".
     """
+    endpoints = [{"name": relay.name, "domain": relay.domain} for relay in relays]
     if "hiddify" in ua:
-        return gen_outbounds(server, username, password), "application/json"
-    return gen_subscription(server, username, password), "application/json"
+        return gen_outbounds(domain, username, password, endpoints), "application/json"
+    any_ok = any(relay.status == "ok" for relay in relays)
+    return gen_subscription(domain, username, password, endpoints, any_ok), "application/json"
 
 
-def _entry_relay(db: Session) -> Relay | None:
-    """The relay clients should enter through: enabled, already served by Caddy
-    (DNS seen → in the Caddyfile → cert) and passing the health check. The
-    profile stays a single node; the relay only changes where clients connect."""
+def _served_relays(db: Session) -> list[Relay]:
+    """Enabled relays Caddy already serves (DNS seen → in the Caddyfile → cert);
+    a just-added relay would otherwise reach clients as a dead route. Unhealthy
+    ones stay in: the profile refreshes daily, urltest skips a dead path."""
     return (
         db.query(Relay)
-        .filter(Relay.enabled.is_(True), Relay.dns_ready_at.is_not(None), Relay.status == "ok")
+        .filter(Relay.enabled.is_(True), Relay.dns_ready_at.is_not(None))
         .order_by(Relay.name)
-        .first()
+        .all()
     )
 
 
@@ -52,9 +57,10 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
     if c is None:
         return Response(status_code=404)
 
-    relay = _entry_relay(db)
+    relays = _served_relays(db)
     domain = settings.domain
     if is_browser(ua):
+        relay = next((relay for relay in relays if relay.status == "ok"), None)
         alt_sub_url = f"https://{relay.domain}/sub/{c.sub_uuid}" if relay else None
         sub_url = f"https://{domain}/sub/{c.sub_uuid}"
         usage = {
@@ -69,8 +75,7 @@ def get_subscription(sub_uuid: str, request: Request, db: Session = Depends(get_
         )
         return Response(content=html, media_type="text/html")
 
-    server = relay.domain if relay else domain
-    body, media_type = _negotiate(ua.lower(), server, c.username, c.password)
+    body, media_type = _negotiate(ua.lower(), domain, c.username, c.password, relays)
 
     title = base64.b64encode(c.label.encode()).decode()
     total = c.traffic_limit_bytes or 0

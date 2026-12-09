@@ -144,8 +144,7 @@ def test_browser_sub_page_includes_usage(client, db_session):
     assert "250" in resp.text
 
 
-def test_subscription_single_outbound_through_healthy_relay(client, db_session):
-    # One node, reached through a relay: no per-relay entries, no selector.
+def test_subscription_lists_every_relay_direct_and_auto(client, db_session):
     from datetime import datetime, timezone
     from app.models import Relay
 
@@ -160,19 +159,31 @@ def test_subscription_single_outbound_through_healthy_relay(client, db_session):
     ])
     db_session.commit()
     path = "/sub/relayprofile"
-    for ua, has_route in (("sing-box 1.12", True), ("HiddifyNext/2.0", False)):
-        body = client.get(path, headers={"user-agent": ua}).json()
-        assert len(body["outbounds"]) == 1
-        out = body["outbounds"][0]
-        assert out["tag"] == "proxy" and out["type"] == "naive"
-        assert out["server"] == "working.example.net"
-        assert out["tls"]["server_name"] == "working.example.net"
-        assert ("route" in body) is has_route
+
+    body = client.get(path, headers={"user-agent": "sing-box 1.12"}).json()
+    out = {entry["tag"]: entry for entry in body["outbounds"]}
+    assert set(out) == {"proxy", "Авто", "Через A", "Через B", "Напрямую"}
+    assert out["proxy"]["type"] == "selector"
+    assert out["proxy"]["default"] == "Авто"
+    assert out["proxy"]["outbounds"] == ["Авто", "Через A", "Через B", "Напрямую"]
+    assert out["Авто"]["type"] == "urltest"
+    # A relay is healthy, so the direct route stays out of auto.
+    assert out["Авто"]["outbounds"] == ["Через A", "Через B"]
+    assert out["Через B"]["server"] == "working.example.net"
+    assert out["Через B"]["tls"]["server_name"] == "working.example.net"
+    assert out["Напрямую"]["server"] == "vpn.example.com"
+    assert body["route"]["final"] == "proxy"
+
+    frag = client.get(path, headers={"user-agent": "HiddifyNext/2.0"}).json()
+    assert set(frag) == {"outbounds"}
+    assert [o["tag"] for o in frag["outbounds"]] == ["Через A", "Через B", "Напрямую"]
+    assert {o["type"] for o in frag["outbounds"]} == {"naive"}
+
     browser = client.get(path, headers={"user-agent": _BROWSER_UA})
     assert '"alt_sub_url": "https://working.example.net/sub/relayprofile"' in browser.text
 
 
-def test_subscription_falls_back_to_main_domain_without_healthy_relay(client, db_session):
+def test_subscription_auto_includes_direct_without_healthy_relay(client, db_session):
     from datetime import datetime, timezone
     from app.models import Relay
 
@@ -183,6 +194,23 @@ def test_subscription_falls_back_to_main_domain_without_healthy_relay(client, db
     ])
     db_session.commit()
     body = client.get("/sub/relayprofile", headers={"user-agent": "sing-box"}).json()
-    assert [o["server"] for o in body["outbounds"]] == ["vpn.example.com"]
+    auto = next(o for o in body["outbounds"] if o["tag"] == "Авто")
+    assert auto["outbounds"] == ["Через A", "Напрямую"]
     browser = client.get("/sub/relayprofile", headers={"user-agent": _BROWSER_UA})
     assert '"alt_sub_url":' not in browser.text
+
+
+def test_relay_named_like_a_group_does_not_collide(client, db_session):
+    from datetime import datetime, timezone
+    from app.models import Relay
+
+    db_session.add_all([
+        Client(label="Phone", username="alice", password="p", sub_uuid="relayprofile"),
+        Relay(name="proxy", domain="p.example.net", status="ok",
+              dns_ready_at=datetime.now(timezone.utc)),
+    ])
+    db_session.commit()
+    body = client.get("/sub/relayprofile", headers={"user-agent": "sing-box"}).json()
+    tags = [o["tag"] for o in body["outbounds"]]
+    assert len(tags) == len(set(tags))
+    assert "Через proxy" in tags
